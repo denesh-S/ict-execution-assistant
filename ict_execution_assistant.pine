@@ -1,6 +1,7 @@
 //@version=5
 // ICT Execution Assistant — Step 1: Levels, Sessions & Killzones
-// All times are New York time. The NY day starts at 00:00 NY (same as MFFP's daily-loss reset).
+// Session / killzone times default to New York time (ICT standard) and follow daylight saving automatically.
+// The trading day always starts at 00:00 New York (same as MFFP's daily-loss reset).
 indicator("ICT Execution Assistant", shorttitle="ICT-EA", overlay=true,
      max_lines_count=500, max_labels_count=500, max_boxes_count=500)
 
@@ -17,13 +18,32 @@ showLonL  = input.bool(true,  "London High / Low",        group=grpL)
 showNYL   = input.bool(true,  "New York High / Low",      group=grpL)
 hideSwept = input.bool(false, "Remove swept levels (instead of greying out)", group=grpL)
 
-grpS = "Sessions (NY time, HHMM-HHMM)"
-asiaSess  = input.string("2000-0000", "Asia",   group=grpS)
-lonSess   = input.string("0200-0500", "London", group=grpS)
-nySess    = input.string("0700-1000", "New York", group=grpS)
-showBoxes = input.bool(true, "Show session range boxes", group=grpS)
+grpS = "Session boxes (HHMM-HHMM)"
+sessTZ    = input.string("America/New_York", "Timezone for session & killzone times",
+     options=["America/New_York", "Europe/London", "UTC", "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore",
+              "Asia/Tokyo", "Australia/Sydney", "Europe/Berlin", "America/Chicago", "America/Los_Angeles"],
+     group=grpS)
+showBoxes = input.bool(true, "Show session boxes", group=grpS)
+boxAsia   = input.bool(true, "Asia box", group=grpS)
+asiaSess  = input.string("2000-0000", "Asia time", group=grpS)
+boxLon    = input.bool(true, "London box", group=grpS)
+lonSess   = input.string("0200-0500", "London time", group=grpS)
+boxNY     = input.bool(true, "New York box", group=grpS)
+nySess    = input.string("0700-1000", "New York time", group=grpS)
 
-grpK = "Killzones (NY time, HHMM-HHMM)"
+grpU = "Custom boxes (HHMM-HHMM, same timezone)"
+c1On   = input.bool(false, "Custom box 1", group=grpU)
+c1Name = input.string("NY Open", "Box 1 name", group=grpU)
+c1Sess = input.string("0930-1100", "Box 1 time", group=grpU)
+c1Col  = input.color(#ffa726, "Box 1 colour", group=grpU)
+c1Lvl  = input.bool(false, "Box 1: draw its high / low as levels", group=grpU)
+c2On   = input.bool(false, "Custom box 2", group=grpU)
+c2Name = input.string("NY PM", "Box 2 name", group=grpU)
+c2Sess = input.string("1330-1600", "Box 2 time", group=grpU)
+c2Col  = input.color(#78909c, "Box 2 colour", group=grpU)
+c2Lvl  = input.bool(false, "Box 2: draw its high / low as levels", group=grpU)
+
+grpK = "Killzones (HHMM-HHMM, same timezone)"
 showKZ = input.bool(true, "Show killzones", group=grpK)
 kzLon  = input.string("0200-0500", "London KZ", group=grpK)
 kzNYAM = input.string("0700-1000", "NY AM KZ",  group=grpK)
@@ -86,19 +106,20 @@ f_in(float m, string sess) =>
 tfOK  = timeframe.isintraday and timeframe.in_seconds() <= 3600
 tf30  = timeframe.isintraday and timeframe.in_seconds() <= 1800
 
-nyMin = float(hour(time, TZ) * 60 + minute(time, TZ))
+nyMin = float(hour(time, TZ) * 60 + minute(time, TZ))            // New York clock: trading day, 08:30 open
+sMin  = float(hour(time, sessTZ) * 60 + minute(time, sessTZ))    // session clock (follows that zone's daylight saving)
 nyDom = dayofmonth(time, TZ)
 mdow  = (dayofweek(time, TZ) + 5) % 7            // Mon=0 … Sun=6
 newDay  = nyDom != nyDom[1]
 newWeek = newDay and mdow < nz(mdow[1], 7)
 
 // Killzones (computed early so sweeps can check them)
-inKZLon  = f_in(nyMin, kzLon)
-inKZNYAM = f_in(nyMin, kzNYAM)
-inKZNYPM = f_in(nyMin, kzNYPM)
+inKZLon  = f_in(sMin, kzLon)
+inKZNYAM = f_in(sMin, kzNYAM)
+inKZNYPM = f_in(sMin, kzNYPM)
 inKZ     = inKZLon or inKZNYAM or inKZNYPM
 kzName   = inKZLon ? "London" : inKZNYAM ? "NY AM" : inKZNYPM ? "NY PM" : ""
-inSB     = f_in(nyMin, sb1) or f_in(nyMin, sb2) or f_in(nyMin, sb3)
+inSB     = f_in(sMin, sb1) or f_in(sMin, sb2) or f_in(sMin, sb3)
 
 // Swings, ATR, displacement
 atr     = ta.atr(14)
@@ -204,7 +225,7 @@ f_add(string name, float price, int kind, color col) =>
 
 f_keepBox(box b) =>
     array.push(boxes, b)
-    if array.size(boxes) > 12
+    if array.size(boxes) > 60
         box.delete(array.shift(boxes))
 
 // ═════════════════════════ 1) UPDATE EXISTING LEVELS (extend + sweep check) ═════════════════════════
@@ -283,9 +304,11 @@ if tfOK and tf30 and show830 and cross830 and not newDay
     f_add("08:30 Open", open, 0, c830)
 
 // ═════════════════════════ 3) SESSIONS: Asia, London & New York range ═════════════════════════
-inAsia = f_in(nyMin, asiaSess)
-inLon  = f_in(nyMin, lonSess)
-inNYs  = f_in(nyMin, nySess)
+inAsia = f_in(sMin, asiaSess)
+inLon  = f_in(sMin, lonSess)
+inNYs  = f_in(sMin, nySess)
+inC1   = c1On and f_in(sMin, c1Sess)
+inC2   = c2On and f_in(sMin, c2Sess)
 
 var float aHi = na
 var float aLo = na
@@ -301,7 +324,7 @@ var box nBox = na
 if tfOK and inAsia and not inAsia[1]
     aHi := high, aLo := low
     aBox := na
-    if showBoxes
+    if showBoxes and boxAsia
         aBox := box.new(bar_index, high, bar_index, low, border_color=color.new(cAsia, 40),
              bgcolor=color.new(cAsia, 90), text="Asia", text_color=cAsia, text_size=size.small,
              text_halign=text.align_left, text_valign=text.align_top, text_wrap=text.wrap_none)
@@ -318,7 +341,7 @@ if tfOK and showAsiaL and not inAsia and inAsia[1] and not na(aHi)
 if tfOK and inLon and not inLon[1]
     lHi := high, lLo := low
     lBox := na
-    if showBoxes
+    if showBoxes and boxLon
         lBox := box.new(bar_index, high, bar_index, low, border_color=color.new(cLon, 40),
              bgcolor=color.new(cLon, 90), text="London", text_color=cLon, text_size=size.small,
              text_halign=text.align_left, text_valign=text.align_top, text_wrap=text.wrap_none)
@@ -335,7 +358,7 @@ if tfOK and showLonL and not inLon and inLon[1] and not na(lHi)
 if tfOK and inNYs and not inNYs[1]
     nHi := high, nLo := low
     nBox := na
-    if showBoxes
+    if showBoxes and boxNY
         nBox := box.new(bar_index, high, bar_index, low, border_color=color.new(cNY, 40),
              bgcolor=color.new(cNY, 90), text="New York", text_color=cNY, text_size=size.small,
              text_halign=text.align_left, text_valign=text.align_top, text_wrap=text.wrap_none)
@@ -347,6 +370,45 @@ else if tfOK and inNYs
 if tfOK and showNYL and not inNYs and inNYs[1] and not na(nHi)
     f_add("NY H", nHi, 1, cNY)
     f_add("NY L", nLo, -1, cNY)
+
+// Custom boxes
+var float c1Hi = na
+var float c1Lo = na
+var box c1Box = na
+if tfOK and inC1 and not inC1[1]
+    c1Hi := high, c1Lo := low
+    c1Box := na
+    if showBoxes
+        c1Box := box.new(bar_index, high, bar_index, low, border_color=color.new(c1Col, 40),
+             bgcolor=color.new(c1Col, 90), text=c1Name, text_color=c1Col, text_size=size.small,
+             text_halign=text.align_left, text_valign=text.align_top, text_wrap=text.wrap_none)
+        f_keepBox(c1Box)
+else if tfOK and inC1
+    c1Hi := math.max(c1Hi, high), c1Lo := math.min(c1Lo, low)
+    if not na(c1Box)
+        box.set_top(c1Box, c1Hi), box.set_bottom(c1Box, c1Lo), box.set_right(c1Box, bar_index)
+if tfOK and c1Lvl and not inC1 and inC1[1] and not na(c1Hi)
+    f_add(c1Name + " H", c1Hi, 1, c1Col)
+    f_add(c1Name + " L", c1Lo, -1, c1Col)
+
+var float c2Hi = na
+var float c2Lo = na
+var box c2Box = na
+if tfOK and inC2 and not inC2[1]
+    c2Hi := high, c2Lo := low
+    c2Box := na
+    if showBoxes
+        c2Box := box.new(bar_index, high, bar_index, low, border_color=color.new(c2Col, 40),
+             bgcolor=color.new(c2Col, 90), text=c2Name, text_color=c2Col, text_size=size.small,
+             text_halign=text.align_left, text_valign=text.align_top, text_wrap=text.wrap_none)
+        f_keepBox(c2Box)
+else if tfOK and inC2
+    c2Hi := math.max(c2Hi, high), c2Lo := math.min(c2Lo, low)
+    if not na(c2Box)
+        box.set_top(c2Box, c2Hi), box.set_bottom(c2Box, c2Lo), box.set_right(c2Box, bar_index)
+if tfOK and c2Lvl and not inC2 and inC2[1] and not na(c2Hi)
+    f_add(c2Name + " H", c2Hi, 1, c2Col)
+    f_add(c2Name + " L", c2Lo, -1, c2Col)
 
 // ═════════════════════════ 4) KILLZONES & SILVER BULLET ═════════════════════════
 bgcolor(tfOK and showKZ and inKZ ? cKZ : na, title="Killzone")

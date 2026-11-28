@@ -106,6 +106,13 @@ def engine_settings() -> Settings:
             import re
             if not re.fullmatch(r"\d{4}-\d{4}", val):
                 raise SystemExit(f"Bad value in .env: {env_name}={raw}. Use HHMM-HHMM, e.g. 0700-1000")
+        if field_name == "session_tz":
+            from zoneinfo import ZoneInfo
+            try:
+                ZoneInfo(val)
+            except Exception:
+                raise SystemExit(f"Bad value in .env: {env_name}={raw}. Use a timezone like America/New_York, "
+                                 f"Europe/London, UTC or Asia/Kolkata")
         values[field_name] = val
     return dataclasses.replace(base, **values)
 

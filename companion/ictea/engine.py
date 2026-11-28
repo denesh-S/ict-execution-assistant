@@ -88,6 +88,7 @@ def in_window(minute: int, win: tuple[int, int]) -> bool:
 
 @dataclass
 class Settings:
+    session_tz: str = "America/New_York"   # timezone the session / killzone times are written in
     asia: str = "2000-0000"
     london: str = "0200-0500"
     new_york: str = "0700-1000"
@@ -121,6 +122,7 @@ class Engine:
     def __init__(self, symbol: str, settings: Settings | None = None):
         self.symbol = symbol
         self.s = s = settings or Settings()
+        self.sess_tz = ZoneInfo(s.session_tz)
         self.w_asia = window(s.asia)
         self.w_london = window(s.london)
         self.w_ny = window(s.new_york)
@@ -238,8 +240,9 @@ class Engine:
         prev_st = self.st
         stopped_on_fill = False
 
-        dt = datetime.fromtimestamp(c.t / 1000, tz=NY)
-        minute = dt.hour * 60 + dt.minute
+        dt = datetime.fromtimestamp(c.t / 1000, tz=NY)          # trading day: New York midnight
+        st = dt.astimezone(self.sess_tz)
+        minute = st.hour * 60 + st.minute                         # session clock (DST-aware)
         date = dt.date()
         mdow = dt.weekday()     # Mon=0 … Sun=6
         new_day = self._prev_date is not None and date != self._prev_date

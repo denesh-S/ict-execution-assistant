@@ -197,3 +197,30 @@ def test_new_york_session_levels_created_after_session():
     names = {l.name: l.price for l in eng.levels}
     assert "NY H" in names and "NY L" in names
     assert names["NY H"] == pytest.approx(102.8)
+
+
+from datetime import timezone as _tz
+
+
+def _kz_at_utc(y, m, d, hh, mm, settings=None):
+    eng = Engine("X", settings)
+    eng.update(Candle(ms(datetime(y, m, d, hh, mm, tzinfo=_tz.utc)), 1, 1, 1, 1))
+    return eng.kz_name
+
+
+def test_killzones_follow_us_daylight_saving():
+    # NY AM killzone 07:00-10:00 New York = 11:00-14:00 UTC in summer (EDT), 12:00-15:00 UTC in winter (EST)
+    assert _kz_at_utc(2026, 7, 15, 11, 5) == "NY AM"
+    assert _kz_at_utc(2026, 7, 15, 14, 5) == ""
+    assert _kz_at_utc(2026, 11, 25, 11, 5) == ""
+    assert _kz_at_utc(2026, 11, 25, 12, 5) == "NY AM"
+    # in India (no DST) that is 16:30-19:30 IST in summer and 17:30-20:30 IST in winter
+    assert _kz_at_utc(2026, 7, 15, 11, 0) == "NY AM"     # 16:30 IST
+    assert _kz_at_utc(2026, 11, 25, 12, 0) == "NY AM"    # 17:30 IST
+
+
+def test_session_times_can_be_written_in_another_timezone():
+    # same NY AM window written in India time (winter): 17:30-20:30 IST
+    s = Settings(session_tz="Asia/Kolkata", kz_ny_am="1730-2030", kz_london="0000-0001", kz_ny_pm="0000-0001")
+    assert _kz_at_utc(2026, 11, 25, 12, 5, s) == "NY AM"
+    assert _kz_at_utc(2026, 11, 25, 15, 5, s) == ""
