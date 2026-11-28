@@ -1,0 +1,249 @@
+"""The companion app: stream candles → detect setups → alert → one-tap bracket order."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import datetime
+
+from .config import Config
+from .engine import NY, READY, Candle, Engine, Event, Plan
+from .mffp import MffpError, MffpRest, order_id_of, round_price
+from .risk import SizedOrder, SizingError, size_order
+from .stream import MarketData
+from .telegram import Telegram
+
+log = logging.getLogger("ictea")
+
+
+def fmt(p: float) -> str:
+    d = 2 if p >= 100 else 4 if p >= 1 else 6
+    return f"{p:,.{d}f}"
+
+
+def ny(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, tz=NY).strftime("%a %d %b %H:%M NY")
+
+
+class App:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.public = MffpRest(None)
+        self.trade = MffpRest(cfg.trade_key) if cfg.can_trade else None
+        self.tg = Telegram(cfg.telegram_token, cfg.telegram_chat) if cfg.has_telegram else None
+        self.markets: dict[str, dict] = {}
+        self.engines: dict[tuple[str, str], Engine] = {}
+        self.market_of: dict[str, dict] = {}      # display symbol -> market
+        self.pending: dict[str, dict] = {}        # setup_id -> {"key", "msg"}
+        self.orders: dict[str, str] = {}          # setup_id -> order_id
+        self.account_id = cfg.account_id
+
+    # ───────────── setup ─────────────
+    async def prepare(self) -> list[tuple[str, str]]:
+        self.markets = await self.public.markets()
+        subs = []
+        for sym in self.cfg.symbols:
+            m = self.markets.get(sym)
+            if not m:
+                raise SystemExit(f"Unknown symbol {sym}. Known: {', '.join(sorted(self.markets))}")
+            key = (m["provider"], m["coin"])
+            self.engines[key] = Engine(sym, self.cfg.engine)
+            self.market_of[sym] = m
+            subs.append(key)
+        if self.trade and not self.account_id:
+            accts = [a for a in await self.trade.accounts() if a.get("status") == "active"]
+            if not accts:
+                raise SystemExit("No active accounts found for MFFP_TRADE_KEY.")
+            self.account_id = accts[0]["id"]
+            log.info("Using account %s (%s). Set MFFP_ACCOUNT_ID to choose another.",
+                     accts[0].get("display_name") or accts[0].get("name"), self.account_id)
+        return subs
+
+    # ───────────── notifications ─────────────
+    async def notify(self, text: str, buttons=None) -> int | None:
+        print(f"\n{text}\n", flush=True)
+        if self.tg:
+            try:
+                return await self.tg.send(text, buttons)
+            except Exception as e:          # never let Telegram break the stream
+                log.warning("Telegram send failed: %s", e)
+        return None
+
+    # ───────────── sizing ─────────────
+    async def size(self, plan: Plan) -> SizedOrder:
+        m = self.market_of[plan.symbol]
+        common = dict(entry=plan.entry, stop=plan.stop, risk_pct=self.cfg.risk_pct, room_guard=self.cfg.room_guard,
+                      size_step=m["size_step"], min_size=m["min_size"], min_notional=m["min_notional"],
+                      max_leverage=m["max_leverage"])
+        if not self.trade:
+            return size_order(balance=self.cfg.account_size, available=None, daily_loss_room=None,
+                              max_drawdown_room=None, **common)
+        acct = await self.trade.account(self.account_id)
+        risk = acct.get("risk") or {}
+        return size_order(balance=acct["balance"], available=risk.get("available_balance"),
+                          daily_loss_room=risk.get("daily_loss_room"),
+                          max_drawdown_room=risk.get("max_drawdown_room"), **common)
+
+    def plan_text(self, plan: Plan, sized: SizedOrder | None, err: str | None) -> str:
+        icon = "🟢" if plan.direction == 1 else "🔴"
+        lines = [
+            f"{icon} {plan.symbol} {plan.label} READY · {plan.killzone or 'outside killzone'}",
+            f"Sweep {plan.sweep_name} → MSS → FVG {fmt(plan.fvg_bot)}–{fmt(plan.fvg_top)}",
+            "",
+            f"Entry   {fmt(plan.entry)} (limit)",
+            f"Stop    {fmt(plan.stop)}",
+            f"Target  {fmt(plan.target)} ({plan.target_name}) · {plan.rr:.2f}R",
+        ]
+        if sized:
+            lines.append(f"Size    {sized.size:g} {plan.symbol} ≈ ${sized.notional:,.0f} · "
+                         f"risk ${sized.risk_usd:,.0f} · {sized.leverage}x")
+            lines += [f"⚠ {n}" for n in sized.notes]
+        if err:
+            lines.append(f"⛔ {err}")
+        if self.trade and self.trade.is_sandbox:
+            lines.append("[sandbox account]")
+        return "\n".join(lines)
+
+    # ───────────── events ─────────────
+    async def on_event(self, key, ev: Event) -> None:
+        p = ev.plan
+        if ev.kind in ("sweep", "mss"):
+            if self.cfg.notify_steps:
+                await self.notify(("💧 " if ev.kind == "sweep" else "⚡ ") + ev.message)
+        elif ev.kind == "ready":
+            sized, err = None, None
+            try:
+                sized = await self.size(p)
+            except (SizingError, MffpError) as e:
+                err = str(e)
+            buttons = None
+            if self.trade and self.tg and sized:
+                buttons = [("✅ Place order", f"place:{p.setup_id}"), ("❌ Skip", f"skip:{p.setup_id}")]
+            msg = await self.notify(self.plan_text(p, sized, err), buttons)
+            self.pending[p.setup_id] = {"key": key, "msg": msg}
+        elif ev.kind == "filled":
+            await self.notify(f"🎯 {ev.message}")
+        elif ev.kind == "invalid":
+            pend = self.pending.pop(p.setup_id, None) if p else None
+            if p and p.setup_id in self.orders:
+                oid = self.orders.pop(p.setup_id)
+                try:
+                    await self.trade.cancel_order(oid)
+                    await self.notify(f"🧹 {ev.message}\nResting order {oid} cancelled.")
+                except MffpError as e:
+                    await self.notify(f"⚠ {ev.message}\nCould not cancel order {oid}: {e}")
+            else:
+                await self.notify(f"⌛ {ev.message}")
+                if pend and pend.get("msg") and self.tg:
+                    await self.tg.edit(pend["msg"], f"{self.plan_text(p, None, None)}\n\n⌛ Expired: {ev.message}")
+        elif ev.kind in ("target", "stop", "ended"):
+            if p:
+                self.pending.pop(p.setup_id, None)
+                self.orders.pop(p.setup_id, None)
+            await self.notify(("✅ " if ev.kind == "target" else "❌ " if ev.kind == "stop" else "⏹ ") + ev.message)
+
+    # ───────────── button presses ─────────────
+    async def on_press(self, data: str, message_id: int) -> None:
+        action, _, setup_id = data.partition(":")
+        pend = self.pending.get(setup_id)
+        if action == "skip":
+            self.pending.pop(setup_id, None)
+            await self.tg.edit(message_id, "❌ Skipped")
+            return
+        if action != "place" or not pend:
+            await self.tg.edit(message_id, "This setup is no longer active.")
+            return
+        eng = self.engines[pend["key"]]
+        plan = eng.plan
+        if eng.st != READY or not plan or plan.setup_id != setup_id:
+            await self.tg.edit(message_id, "⌛ Setup no longer valid; no order placed.")
+            self.pending.pop(setup_id, None)
+            return
+        if setup_id in self.orders:
+            return
+        m = self.market_of[plan.symbol]
+        try:
+            sized = await self.size(plan)       # fresh account numbers at click time
+            tick = m.get("tick_size", 1e-8)
+            order = await self.trade.place_limit_bracket(
+                account_id=self.account_id, market_id=m["market_id"], side=plan.side, size=sized.size,
+                limit_price=round_price(plan.entry, tick), take_profit=round_price(plan.target, tick),
+                stop_loss=round_price(plan.stop, tick), leverage=sized.leverage,
+                client_order_id=f"ictea-{plan.symbol}-{int(time.time())}",
+            )
+        except (SizingError, MffpError) as e:
+            await self.tg.edit(message_id, f"{self.plan_text(plan, None, str(e))}\n\n⛔ Order NOT placed.")
+            return
+        oid = order_id_of(order) or "?"
+        self.orders[setup_id] = oid
+        await self.tg.edit(message_id, f"{self.plan_text(plan, sized, None)}\n\n✅ Limit order placed ({oid}) "
+                                       f"with stop and target attached.")
+
+    # ───────────── run ─────────────
+    async def run(self) -> None:
+        subs = await self.prepare()
+        md = MarketData(self.cfg.data_key)
+
+        async def on_history(provider, coin, candles: list[Candle]):
+            eng = self.engines[(provider, coin)]
+            for c in candles:
+                eng.update(c)               # warm-up: no alerts
+            log.info("%s ready: %d levels, state=%s", eng.symbol, sum(l.live for l in eng.levels), eng.last_msg)
+
+        async def on_candle(provider, coin, c: Candle):
+            key = (provider, coin)
+            eng = self.engines.get(key)
+            if not eng:
+                return
+            for ev in eng.update(c):
+                await self.on_event(key, ev)
+
+        mode = "alerts + one-tap orders" if (self.trade and self.tg) else "alerts only"
+        await self.notify(f"ICT-EA companion started · {', '.join(self.cfg.symbols)} · {self.cfg.interval} · {mode}")
+        tasks = [asyncio.create_task(md.run(subs, self.cfg.interval, self.cfg.history, on_history, on_candle))]
+        if self.tg:
+            tasks.append(asyncio.create_task(self.tg.poll(self.on_press)))
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for t in tasks:
+                t.cancel()
+
+    async def scan(self) -> None:
+        """Replay recent history and print every setup the engine finds (no alerts, no orders)."""
+        subs = await self.prepare()
+        md = MarketData(self.cfg.data_key)
+        data = await md.fetch_history(subs, self.cfg.interval, self.cfg.history)
+        total = {"target": 0, "stop": 0, "ended": 0, "invalid": 0, "ready": 0}
+        for key, candles in data.items():
+            eng = self.engines[key]
+            print(f"\n══ {eng.symbol} · {len(candles)} × {self.cfg.interval} candles "
+                  f"({ny(candles[0].t)} → {ny(candles[-1].t)}) ══" if candles else f"\n══ {eng.symbol}: no data ══")
+            for c in candles:
+                for ev in eng.update(c):
+                    if ev.kind in total:
+                        total[ev.kind] += 1
+                    if ev.kind == "ready":
+                        p = ev.plan
+                        print(f"{ny(c.t)}  {p.label:<5} READY  sweep {p.sweep_name:<9} entry {fmt(p.entry)}  "
+                              f"SL {fmt(p.stop)}  TP {fmt(p.target)} ({p.target_name}, {p.rr:.1f}R)")
+                    elif ev.kind in ("filled", "target", "stop", "ended", "invalid"):
+                        print(f"{ny(c.t)}        {ev.message}")
+        wins, losses = total["target"], total["stop"]
+        print(f"\nSetups: {total['ready']} · filled→target {wins} · stop {losses} · "
+              f"time-out {total['ended']} · never filled/invalid {total['invalid']}")
+
+    async def list_accounts(self) -> None:
+        if not self.trade:
+            raise SystemExit("Set MFFP_TRADE_KEY first.")
+        for a in await self.trade.accounts():
+            r = a.get("risk") or {}
+            print(f"{a['id']}  {a.get('display_name') or a.get('name')}  {a.get('stage')}/{a.get('status')}  "
+                  f"balance ${a.get('balance', 0):,.2f}  daily room {r.get('daily_loss_room')}")
+
+    async def close(self) -> None:
+        await self.public.close()
+        if self.trade:
+            await self.trade.close()
+        if self.tg:
+            await self.tg.close()

@@ -4,6 +4,11 @@ A Pine Script (v5) indicator for the **MyFundedPerps** chart that automates the 
 
 > Built for prop traders. The trading day starts at **00:00 New York**, the same moment MFFP resets the daily loss limit.
 
+The repo has two parts:
+
+- **`ict_execution_assistant.pine`**: the chart indicator.
+- **[`companion/`](companion/)**: a Python app built on the **MyFundedPerps WebSocket and REST API**. It watches the market for you, sends setups to Telegram and places the bracket order with one tap. Sizing comes from your live balance and remaining daily-loss room.
+
 ## What it removes from your routine
 
 | Manual step | Indicator |
@@ -55,7 +60,7 @@ Status        LONG READY: limit at 67,415
 
 ## Limitations
 
-- It doesn't place orders, and it doesn't send alerts. MFFP's Pine engine ignores alerts.
+- The chart indicator can't place orders or send alerts, because MFFP's Pine engine ignores alerts. The [companion](companion/) does both.
 - Position size doesn't include fees.
 - The stop isn't checked on the candle that fills the entry.
 - This is a decision aid, not financial advice.

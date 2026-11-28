@@ -221,7 +221,8 @@ if array.size(lvLine) > 0
                 tgt  = nd == 1 ? lastSH : lastSL
                 okKZ = not kzOnly or inKZ
                 okSt = not na(tgt) and (nd == 1 ? tgt > close : tgt < close)
-                if useSetup and tfOK and okKZ and okSt and st != 4
+                okFree = st == 0 or (nd == dir and st != 4)   // opposite sweeps can't hijack a setup in progress
+                if useSetup and tfOK and okKZ and okSt and okFree
                     dir      := nd
                     swName   := nm
                     swBar    := bar_index

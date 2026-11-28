@@ -1,0 +1,135 @@
+from datetime import datetime, timedelta
+
+import pytest
+
+from ictea.engine import NY, Candle, Engine, IN_TRADE, IDLE, Settings, in_window, window
+
+
+def ms(dt: datetime) -> int:
+    return int(dt.timestamp() * 1000)
+
+
+class Feed:
+    """Builds consecutive 5m candles in New York time."""
+
+    def __init__(self, start: datetime):
+        self.t = start
+        self.n = 0
+        self.candles: list[Candle] = []
+
+    def bar(self, o, h, l, c):
+        self.candles.append(Candle(ms(self.t), o, h, l, c))
+        self.t += timedelta(minutes=5)
+
+    def base(self, until: datetime):
+        while self.t < until:
+            self.n += 1
+            if self.n % 2:
+                self.bar(99.95, 100.15, 99.85, 100.05)
+            else:
+                self.bar(100.05, 100.15, 99.85, 99.95)
+
+
+def at(day, hh, mm=0):
+    return datetime(2026, 11, day, hh, mm, tzinfo=NY)
+
+
+def long_scenario() -> list[Candle]:
+    f = Feed(at(23, 18))                      # Monday 18:00 NY
+    f.base(at(23, 21))
+    f.bar(100, 101, 99.9, 100)                # Asia high 101
+    f.base(at(23, 22))
+    f.bar(100, 100.1, 99, 100)                # Asia low 99
+    f.base(at(24, 3))
+    f.bar(100, 100.5, 99.9, 100)              # London high 100.5
+    f.base(at(24, 4))
+    f.bar(100, 100.1, 99.5, 100)              # London low 99.5
+    f.base(at(24, 7))
+    # NY AM killzone
+    f.bar(100, 100.3, 99.9, 100.2)            # 07:00 swing high 100.3
+    f.bar(100.2, 100.15, 99.9, 100.0)
+    f.bar(100.0, 100.05, 99.7, 99.8)
+    f.bar(99.8, 99.85, 99.55, 99.6)
+    f.bar(99.6, 99.65, 99.25, 99.3)           # 07:20 sweeps London L
+    f.bar(99.3, 99.4, 98.8, 99.2)             # 07:25 sweeps Asia L
+    f.bar(99.2, 99.4, 99.1, 99.3)
+    f.bar(99.3, 100.6, 99.25, 100.5)          # 07:35 displacement + MSS (also takes London H)
+    f.bar(100.5, 100.8, 100.4, 100.7)         # 07:40 FVG 99.4–100.4 → READY
+    f.bar(100.7, 100.75, 100.2, 100.3)
+    f.bar(100.3, 100.35, 99.85, 100.0)        # 07:50 retrace to CE 99.9 → filled
+    f.bar(100.0, 100.6, 99.95, 100.5)
+    f.bar(100.5, 102.8, 100.4, 102.6)         # 08:00 run to target
+    return f.candles
+
+
+def run(candles, settings=None):
+    eng = Engine("BTC", settings)
+    events = []
+    for c in candles:
+        events += eng.update(c)
+    return eng, events
+
+
+def test_windows():
+    assert window("2000-0000") == (1200, 0)
+    assert in_window(1230, (1200, 0)) and not in_window(0, (1200, 0))
+    assert in_window(120, (120, 300)) and not in_window(300, (120, 300))
+
+
+def test_full_long_setup():
+    eng, events = run(long_scenario())
+    kinds = [e.kind for e in events]
+    assert kinds == ["sweep", "sweep", "mss", "ready", "filled", "target"], kinds
+
+    plan = next(e.plan for e in events if e.kind == "ready")
+    assert plan.direction == 1
+    assert plan.sweep_name == "Asia L"
+    assert plan.killzone == "NY AM"
+    assert plan.fvg_top == pytest.approx(100.4)
+    assert plan.fvg_bot == pytest.approx(99.4)
+    assert plan.entry == pytest.approx(99.9)
+    assert plan.stop < 98.8
+    assert plan.rr == pytest.approx(2.0)
+    assert "no level" in plan.target_name
+    assert eng.st == IDLE
+
+
+def test_edge_entry_mode():
+    _, events = run(long_scenario(), Settings(entry_mode="edge"))
+    plan = next(e.plan for e in events if e.kind == "ready")
+    assert plan.entry == pytest.approx(100.4)
+
+
+def test_level_target_preferred_over_fallback():
+    # With a low min R:R, the nearest buy-side level (Asia H 101) becomes the target
+    _, events = run(long_scenario(), Settings(min_rr=0.5))
+    plan = next(e.plan for e in events if e.kind == "ready")
+    assert plan.target_name == "Asia H"
+    assert plan.target == pytest.approx(101)
+
+
+def test_no_setup_outside_killzone():
+    candles = long_scenario()
+    # Same shape but kill zones moved away from 07:00
+    _, events = run(candles, Settings(kz_london="0000-0001", kz_ny_am="0000-0001", kz_ny_pm="0000-0001"))
+    assert [e for e in events if e.kind == "ready"] == []
+
+
+def test_invalidation_when_fvg_closed_through():
+    candles = long_scenario()[:-3]              # up to the bar after READY
+    last = candles[-1]
+    candles.append(Candle(last.t + 300_000, 100.3, 100.3, 99.0, 99.1))   # closes below FVG bottom
+    eng, events = run(candles)
+    assert events[-1].kind == "invalid"
+    assert "closed through" in events[-1].message
+    assert eng.st == IDLE
+
+
+def test_duplicate_candles_ignored():
+    candles = long_scenario()
+    eng = Engine("BTC")
+    for c in candles[:50]:
+        eng.update(c)
+    idx = eng.idx
+    assert eng.update(candles[10]) == []
+    assert eng.idx == idx

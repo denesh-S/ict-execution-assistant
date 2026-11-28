@@ -1,0 +1,78 @@
+# ICT-EA Companion
+
+The chart indicator shows you the setup. The companion **watches for you**, sends an alert to Telegram, and places the bracket order with one tap.
+
+It's built on the **MyFundedPerps market-data WebSocket** and the **REST API**.
+
+## Why
+
+MFFP's Pine engine accepts `alert()` but never sends anything, so you have to sit and watch the chart. The companion runs the same Sweep → MSS → FVG logic on live candles and messages you when a setup is ready:
+
+```
+🟢 BTC LONG READY · NY AM
+Sweep Asia L → MSS → FVG 67,380.00–67,450.00
+
+Entry   67,415.00 (limit)
+Stop    67,160.00
+Target  68,050.00 (PDH) · 2.49R
+Size    0.392 BTC ≈ $26,427 · risk $500 · 1x
+
+[ ✅ Place order ]  [ ❌ Skip ]
+```
+
+Tap **Place order** to send a limit order with the stop-loss and take-profit attached.
+
+## Built for prop accounts
+
+- **Sizing from your real account:** it reads `balance`, `available_balance`, `daily_loss_room` and `max_drawdown_room` from the API when you tap.
+- **Loss-room guard:** one trade never risks more than 50% (configurable) of the loss room you have left today. With no room left, it refuses to place the order.
+- **Auto-cancel:** if the setup is invalidated before the entry fills (FVG closed through, target hit first, time expired), the resting order is cancelled for you.
+- **Fresh check on tap:** a stale button can't place an order; the setup must still be live.
+
+## MyFundedPerps APIs used
+
+| API | Use |
+|---|---|
+| WebSocket `candles.history` | Warm-up history for levels, sessions and swings |
+| WebSocket `candles` channel | Live closed candles |
+| `GET /v1/markets` | Market id, provider, coin, size step, minimums, max leverage |
+| `GET /v1/accounts`, `GET /v1/accounts/{id}` | Balance and risk room for sizing |
+| `POST /v1/orders` | Limit order with `take_profit_price` / `stop_loss_price`, with an idempotency key |
+| `DELETE /v1/orders/{id}` | Cancel the order when a setup is invalidated |
+
+## Setup
+
+```bash
+cd companion
+pip install -r requirements.txt
+cp .env.example .env        # then fill in your keys
+```
+
+- **`MFFP_DATA_KEY`**: a **live** key with Read Only access. MFFP refuses sandbox keys on the market-data stream.
+- **`MFFP_TRADE_KEY`**: an `fp_test_` key to trade in the **sandbox**, or an `fp_live_` key with Read And Trade. Leave it empty for alerts only.
+- **Telegram**: create a bot with @BotFather, send it any message, then put the bot token and your chat id in `.env`.
+
+## Commands
+
+```bash
+python -m ictea scan       # replay recent history and list every setup and its outcome
+python -m ictea accounts   # list the accounts your trade key can see
+python -m ictea run        # go live: alerts plus one-tap orders
+```
+
+`scan` is the quickest way to check the logic. It prints each setup with its entry, stop, target and result, then a summary.
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest
+```
+
+The tests cover the setup engine (a full long setup, entry modes, target selection, killzone filter, invalidation), sizing (loss-room cap, margin cap, minimums), and the app (bracket order body, no double-placing, auto-cancel, stale buttons).
+
+## Notes
+
+- The engine is a port of `ict_execution_assistant.pine`, so the chart and the alerts agree.
+- It works on closed candles: an alert comes when the candle that completes the setup closes.
+- This is a decision aid, not financial advice. You confirm every order.
