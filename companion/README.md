@@ -12,9 +12,9 @@ MFFP's Pine engine accepts `alert()` but never sends anything, so you have to si
 🟢 BTC LONG READY · NY AM
 Sweep Asia L → MSS → FVG 67,380.00–67,450.00
 
-Entry   67,415.00 (limit)
-Stop    67,160.00
-Target  68,050.00 (PDH) · 2.49R
+Entry        67,415.00 (limit order)
+Stop-loss    67,160.00  (-1R)
+Take-profit  68,050.00  (PDH · +2.49R)
 Size    0.392 BTC ≈ $26,427 · risk $500 · 1x
 
 [ ✅ Place order ]  [ ❌ Skip ]
