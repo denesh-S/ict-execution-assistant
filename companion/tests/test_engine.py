@@ -133,3 +133,14 @@ def test_duplicate_candles_ignored():
     idx = eng.idx
     assert eng.update(candles[10]) == []
     assert eng.idx == idx
+
+
+def test_max_rr_skips_far_level_and_caps_fallback():
+    # Asia H (≈0.97R) is allowed with min 0.5 / max 5 …
+    _, ev = run(long_scenario(), Settings(min_rr=0.5, max_rr=5))
+    assert next(e.plan for e in ev if e.kind == "ready").target_name == "Asia H"
+    # … but rejected when max R:R is 0.8, and the 2R fallback is capped to 0.8R
+    _, ev = run(long_scenario(), Settings(min_rr=0.5, max_rr=0.8))
+    plan = next(e.plan for e in ev if e.kind == "ready")
+    assert plan.target_name == "0.8R (no level)"
+    assert plan.rr == pytest.approx(0.8)

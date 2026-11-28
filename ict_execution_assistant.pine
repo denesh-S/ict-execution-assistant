@@ -58,6 +58,7 @@ riskPct   = input.float(0.5,    "Risk per trade (%)", step=0.1, group=grpP)
 entryMode = input.string("FVG 50% (CE)", "Entry at", options=["FVG 50% (CE)", "FVG edge"], group=grpP)
 slBufAtr  = input.float(0.10,   "Stop buffer beyond sweep (× ATR)", step=0.05, group=grpP)
 minRR     = input.float(2.0,    "Minimum R:R for liquidity target", step=0.5, group=grpP)
+maxRR     = input.float(5.0,    "Maximum R:R for liquidity target", step=0.5, group=grpP)
 fallbackRR= input.float(2.0,    "Fallback target if no level (R)", step=0.5, group=grpP)
 showPlan  = input.bool(true,    "Draw entry / stop / target lines", group=grpP)
 cSL       = input.color(#ef5350, "Stop line",   group=grpP)
@@ -432,12 +433,13 @@ if enter3
             if array.get(lvLive, i) and array.get(lvKind, i) == want
                 lp = array.get(lvPrice, i)
                 rr = (dir == 1 ? lp - pE : pE - lp) / pRisk
-                if rr >= minRR and (na(pT) or (dir == 1 ? lp < pT : lp > pT))
+                if rr >= minRR and rr <= maxRR and (na(pT) or (dir == 1 ? lp < pT : lp > pT))
                     pT     := lp
                     pTName := array.get(lvName, i)
     if na(pT)
-        pT     := dir == 1 ? pE + fallbackRR * pRisk : pE - fallbackRR * pRisk
-        pTName := str.tostring(fallbackRR, "#.#") + "R (no level)"
+        fbRR    = math.min(fallbackRR, maxRR)
+        pT     := dir == 1 ? pE + fbRR * pRisk : pE - fbRR * pRisk
+        pTName := str.tostring(fbRR, "#.#") + "R (no level)"
     pRR  := pRisk > 0 ? math.abs(pT - pE) / pRisk : na
     pQty := pRisk > 0 ? (acctSize * riskPct / 100) / pRisk : na
 

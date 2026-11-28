@@ -103,6 +103,7 @@ class Settings:
     entry_mode: str = "ce"          # "ce" (FVG midpoint) or "edge"
     sl_buf_atr: float = 0.10
     min_rr: float = 2.0
+    max_rr: float = 5.0             # skip liquidity targets further than this
     fallback_rr: float = 2.0
     atr_len: int = 14
     body_len: int = 20
@@ -408,11 +409,12 @@ class Engine:
             if not lv.live or lv.kind != self.dir:
                 continue
             rr = (lv.price - entry if self.dir == 1 else entry - lv.price) / risk
-            if rr >= s.min_rr and (target is None or (lv.price < target if self.dir == 1 else lv.price > target)):
+            if s.min_rr <= rr <= s.max_rr and (target is None or (lv.price < target if self.dir == 1 else lv.price > target)):
                 target, target_name = lv.price, lv.name
         if target is None:
-            target = entry + s.fallback_rr * risk * self.dir
-            target_name = f"{s.fallback_rr:g}R (no level)"
+            fb = min(s.fallback_rr, s.max_rr)
+            target = entry + fb * risk * self.dir
+            target_name = f"{fb:g}R (no level)"
         return Plan(
             setup_id=f"{self.symbol}-{c.t}",
             symbol=self.symbol,

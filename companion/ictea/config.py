@@ -86,6 +86,7 @@ def load(env_file: str | None = None) -> Config:
             kz_only=_b("KZ_ONLY", True),
             entry_mode=e("ENTRY_MODE", "ce"),
             min_rr=_f("MIN_RR", 2.0),
+            max_rr=_f("MAX_RR", 5.0),
             fallback_rr=_f("FALLBACK_RR", 2.0),
             disp_mult=_f("DISPLACEMENT", 1.5),
             piv_len=int(e("SWING_STRENGTH", "3")),
