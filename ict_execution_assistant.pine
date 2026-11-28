@@ -525,7 +525,7 @@ if useSetup and tfOK
 enter3 = st == 3 and nz(st[1]) != 3 and nz(st[1]) != 4
 if enter3
     fvgBox := box.new(fvgBar, fvgTop, bar_index, fvgBot, border_color=color.new(dirCol, 30),
-         bgcolor=color.new(dirCol, 80), text="FVG", text_color=dirCol)
+         bgcolor=color.new(dirCol, 80), text=(dir == 1 ? "Bullish FVG" : "Bearish FVG"), text_color=dirCol)
 
     // ── Build the trade plan ──
     pE    := entryMode == "FVG edge" ? (dir == 1 ? fvgTop : fvgBot) : (fvgTop + fvgBot) / 2
@@ -554,14 +554,15 @@ if enter3
         if not keepOld          // remove the previous plan's lines and labels
             line.delete(lnE), line.delete(lnS), line.delete(lnT)
             label.delete(lbE), label.delete(lbS), label.delete(lbT)
-        lnE := line.new(bar_index, pE, bar_index + 1, pE, color=cEN, width=1)
+        sideTxt = dir == 1 ? "▲ LONG" : "▼ SHORT"
+        lnE := line.new(bar_index, pE, bar_index + 1, pE, color=dirCol, width=2)
         lnS := line.new(bar_index, pS, bar_index + 1, pS, color=cSL, width=1)
         lnT := line.new(bar_index, pT, bar_index + 1, pT, color=cTP, width=1)
-        lbE := label.new(bar_index + 2, pE, "Entry " + str.tostring(pE, format.mintick),
-             style=label.style_label_left, color=color.new(color.black, 100), textcolor=cEN, size=size.small)
-        lbS := label.new(bar_index + 2, pS, "SL " + str.tostring(pS, format.mintick),
+        lbE := label.new(bar_index + 2, pE, sideTxt + " entry " + str.tostring(pE, format.mintick),
+             style=label.style_label_left, color=color.new(color.black, 100), textcolor=dirCol, size=size.small)
+        lbS := label.new(bar_index + 2, pS, (dir == 1 ? "LONG" : "SHORT") + " SL " + str.tostring(pS, format.mintick) + "  (-1R)",
              style=label.style_label_left, color=color.new(color.black, 100), textcolor=cSL, size=size.small)
-        lbT := label.new(bar_index + 2, pT, "TP " + str.tostring(pT, format.mintick) + "  (" + pTName + ")",
+        lbT := label.new(bar_index + 2, pT, (dir == 1 ? "LONG" : "SHORT") + " TP " + str.tostring(pT, format.mintick) + "  (" + pTName + " · +" + str.tostring(pRR, "#.#") + "R)",
              style=label.style_label_left, color=color.new(color.black, 100), textcolor=cTP, size=size.small)
 
 if (st == 3 or st == 4) and not na(fvgBox)
