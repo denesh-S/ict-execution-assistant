@@ -24,7 +24,11 @@ Reward       $1,245 at take-profit
 [ ✅ Place order ]  [ ❌ Skip ]
 ```
 
-Tap **Place order** to send a limit order with the stop-loss and take-profit attached.
+Tap **Place @ 0.25% / 0.5% / 1% SL** to send a limit order sized to that risk, with the stop-loss and take-profit attached.
+
+![Setup alert in Discord](../docs/images/discord-alert.png)
+
+![The bot starting: connected to MFFP market data and Discord](../docs/images/bot-console.png)
 
 ## Built for prop accounts
 

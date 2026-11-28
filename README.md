@@ -6,6 +6,10 @@ A Pine Script (v5) indicator for the **MyFundedPerps** chart that automates the 
 
 > Built for prop traders. The trading day starts at **00:00 New York**, the same moment MFFP resets the daily loss limit.
 
+![The indicator on the MFFP chart: session boxes, levels, a swept Asia low, LONG entry / SL / TP and the checklist panel](docs/images/indicator-chart.png)
+
+![A setup alert in Discord with stop-loss, take-profit and position sizing](docs/images/discord-alert.png)
+
 The repo has two parts:
 
 - **`ict_execution_assistant.pine`**: the chart indicator.
