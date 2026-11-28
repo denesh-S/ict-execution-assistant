@@ -64,7 +64,7 @@ class Plan:
 
 @dataclass
 class Event:
-    kind: str       # sweep | mss | ready | filled | target | stop | ended | invalid
+    kind: str       # sweep | mss | ready | skipped | filled | target | stop | ended | invalid
     message: str
     plan: Plan | None = None
 
@@ -107,6 +107,13 @@ class Settings:
     fallback_rr: float = 2.0
     atr_len: int = 14
     body_len: int = 20
+    stop_mode: str = "sweep"        # "sweep" (beyond the sweep wick) or "fvg" (beyond the far side of the FVG)
+    bias: str = "none"              # "none" | "trend" (with EMA) | "pd" (discount/premium vs midnight open) | "trend+pd"
+    bias_len: int = 600             # EMA length for the trend bias (600 × 5m ≈ 50h)
+    sweep_levels: str = "all"       # "all" or "htf" (only PDH/PDL/PWH/PWL sweeps start setups)
+
+
+HTF_LEVELS = {"PDH", "PDL", "PWH", "PWL"}
 
 
 class Engine:
@@ -128,6 +135,8 @@ class Engine:
         self._bodies = deque(maxlen=s.body_len)
         self._tr_seed: list[float] = []
         self.atr: float | None = None
+        self.ema: float | None = None
+        self.midnight_open: float | None = None
         self._prev_close: float | None = None
 
         # day / week
@@ -162,6 +171,7 @@ class Engine:
         self.plan: Plan | None = None
         self.last_msg = "Waiting for sweep"
         self.kz_name = ""
+        self.sw_kz = ""
 
     # ───────────────────────── helpers ─────────────────────────
     def _reset(self, msg: str) -> None:
@@ -179,6 +189,8 @@ class Engine:
         else:
             self.atr = (self.atr * (n - 1) + tr) / n
         self._prev_close = c.c
+        k = 2 / (self.s.bias_len + 1)
+        self.ema = c.c if self.ema is None else self.ema + k * (c.c - self.ema)
         self._bodies.append(abs(c.c - c.o))
         self._last3.append(c)
 
@@ -221,6 +233,7 @@ class Engine:
         s = self.s
         events: list[Event] = []
         prev_st = self.st
+        stopped_on_fill = False
 
         dt = datetime.fromtimestamp(c.t / 1000, tz=NY)
         minute = dt.hour * 60 + dt.minute
@@ -267,9 +280,11 @@ class Engine:
                 ok_tgt = tgt is not None and (tgt > c.c if nd == 1 else tgt < c.c)
                 # an opposite sweep may not hijack a setup in progress (e.g. the MSS leg taking London H)
                 free = self.st == IDLE or (nd == self.dir and self.st != IN_TRADE)
-                if (not s.kz_only or in_kz) and ok_tgt and free:
+                ok_lvl = s.sweep_levels != "htf" or lv.name in HTF_LEVELS
+                if (not s.kz_only or in_kz) and ok_tgt and free and ok_lvl:
                     self.dir = nd
                     self.sw_name = lv.name
+                    self.sw_kz = self.kz_name
                     self.sw_bar = i
                     self.sw_ext = c.l if nd == 1 else c.h
                     self.mss_lvl = tgt
@@ -284,6 +299,7 @@ class Engine:
 
         # 2) new NY day: fresh levels
         if new_day:
+            self.midnight_open = c.o
             self.levels = []
             if self.weeks_seen >= 2:
                 if not self.pwh_taken:
@@ -316,7 +332,7 @@ class Engine:
         body = abs(c.c - c.o)
         avg_body = self.avg_body
 
-        if new_day and self.st != IDLE:
+        if new_day and self.st in (SWEPT, MSS, READY):     # an open trade keeps running past midnight
             self._reset("New day: waiting for sweep")
 
         if self.st == SWEPT and i > self.sw_bar:
@@ -359,6 +375,12 @@ class Engine:
                 self.st = IN_TRADE
                 self.st_bar = i
                 self.last_msg = "Entry filled"
+                if (c.l <= p.stop) if self.dir == 1 else (c.h >= p.stop):
+                    # filled and stopped on the same candle: count it as a loss (we can't know the order)
+                    events.append(Event("filled", f"{self.symbol}: price reached entry {p.entry:g}", p))
+                    stopped_on_fill = True
+                    self._reset("Stop hit (-1R)")
+                    events.append(Event("stop", f"{self.symbol}: {p.label} stop hit (-1R)", p))
             elif i - self.st_bar > s.setup_life:
                 self._reset("Expired: price never returned to entry")
 
@@ -376,34 +398,44 @@ class Engine:
 
         # 5) a setup just became ready → build the plan
         if self.st == READY and self.st_bar == i:
-            self.plan = self._build_plan(c)
-            if self.plan:
-                events.append(Event("ready", f"{self.symbol}: {self.plan.label} setup ready", self.plan))
+            plan, why = self._build_plan(c)
+            if plan:
+                self.plan = plan
+                events.append(Event("ready", f"{self.symbol}: {plan.label} setup ready", plan))
             else:
-                self._reset("Skipped: invalid plan")
+                self._reset(f"Skipped: {why}")
+                events.append(Event("skipped", f"{self.symbol}: setup skipped: {why}"))
 
         # transitions out of READY / into IN_TRADE
         if prev_st == READY and self.st == IN_TRADE:
             events.append(Event("filled", f"{self.symbol}: price reached entry {self.plan.entry:g}", self.plan))
-        elif prev_st == READY and self.st not in (READY, IN_TRADE):
+        elif prev_st == READY and self.st not in (READY, IN_TRADE) and not stopped_on_fill:
             reason = self.last_msg if self.st == IDLE else "replaced by a new sweep"
             events.append(Event("invalid", f"{self.symbol}: setup off: {reason}", self.plan))
 
         return events
 
-    def _build_plan(self, c: Candle) -> Plan | None:
+    def _build_plan(self, c: Candle) -> tuple[Plan | None, str]:
         s = self.s
         if self.fvg_top is None or self.atr is None:
-            return None
+            return None, "no FVG"
         top, bot = self.fvg_top, self.fvg_bot
         if s.entry_mode == "edge":
             entry = top if self.dir == 1 else bot
         else:
             entry = (top + bot) / 2
-        stop = self.sw_ext - s.sl_buf_atr * self.atr if self.dir == 1 else self.sw_ext + s.sl_buf_atr * self.atr
+        if s.stop_mode == "fvg":
+            anchor = bot if self.dir == 1 else top
+        else:
+            anchor = self.sw_ext
+        stop = anchor - s.sl_buf_atr * self.atr if self.dir == 1 else anchor + s.sl_buf_atr * self.atr
         risk = abs(entry - stop)
         if risk <= 0:
-            return None
+            return None, "zero risk"
+        if "trend" in s.bias and self.ema is not None and (entry > self.ema) != (self.dir == 1):
+            return None, "against the trend bias"
+        if "pd" in s.bias and self.midnight_open is not None and (entry < self.midnight_open) != (self.dir == 1):
+            return None, "long in premium / short in discount (vs midnight open)"
         target, target_name = None, ""
         for lv in self.levels:
             if not lv.live or lv.kind != self.dir:
@@ -427,5 +459,5 @@ class Engine:
             fvg_top=top,
             fvg_bot=bot,
             sweep_name=self.sw_name,
-            killzone=self.kz_name,
-        )
+            killzone=self.sw_kz,            # killzone the sweep happened in
+        ), ""

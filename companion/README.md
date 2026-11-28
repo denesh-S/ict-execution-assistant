@@ -79,7 +79,38 @@ cp .env.example .env        # then fill in your keys
 python -m ictea scan       # replay recent history and list every setup and its outcome
 python -m ictea accounts   # list the accounts your trade key can see
 python -m ictea run        # go live: alerts plus one-tap orders
+python -m ictea backtest   # test the rules on months of history
 ```
+
+## Backtest
+
+```bash
+python -m ictea backtest                                   # 60 days, SYMBOLS from .env
+python -m ictea backtest --days 90 --symbols BTC,ETH,NAS100
+python -m ictea backtest --compare                         # rule variations side by side
+python -m ictea backtest --set stop_mode=fvg --set bias=trend --csv trades.csv
+```
+
+The backtest runs the same engine as the live bot over months of candles and scores each trade in R:
+- **Target hit:** the plan's R:R.
+- **Stop hit:** −1R. A candle that touches both the entry and the stop counts as a loss.
+- **Time limit:** the open profit or loss when the limit is reached.
+
+It reports win rate, total and average R, profit factor, max drawdown, worst losing streak and worst day, plus breakdowns by market, killzone and direction. Candles are cached in `companion/.cache/`, so only the first run downloads them.
+
+Rules you can change with `--set`:
+
+| Setting | Values | Meaning |
+|---|---|---|
+| `entry_mode` | `ce` / `edge` | Enter at the FVG midpoint or its edge |
+| `stop_mode` | `sweep` / `fvg` | Stop beyond the sweep wick, or beyond the far side of the FVG |
+| `bias` | `none` / `trend` / `pd` / `trend+pd` | Trade only with the long EMA trend, and/or only longs in discount and shorts in premium vs the midnight open |
+| `sweep_levels` | `all` / `htf` | Any level, or only PDH/PDL/PWH/PWL sweeps |
+| `min_rr`, `max_rr`, `fallback_rr` | numbers | Target selection |
+| `setup_life`, `max_wait`, `fvg_wait` | candles | How long each stage may wait |
+| `disp_mult`, `piv_len`, `min_fvg_atr`, `kz_only` | | Detection sensitivity |
+
+A rule is only worth switching on if it holds up over **many trades and several markets**. A big number from a handful of trades is usually luck.
 
 `scan` is the quickest way to check the logic. It prints each setup with its entry, stop, target and result, then a summary.
 

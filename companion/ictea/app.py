@@ -281,6 +281,36 @@ class App:
         print(f"\nSetups: {total['ready']} · filled→target {wins} · stop {losses} · "
               f"time-out {total['ended']} · never filled/invalid {total['invalid']}")
 
+    async def backtest(self, days: int, overrides: dict, do_compare: bool, csv_path: str | None,
+                       show_trades: bool) -> None:
+        from pathlib import Path
+        from . import backtest as bt
+        from .stream import INTERVAL_MS
+        subs = await self.prepare()
+        step = INTERVAL_MS.get(self.cfg.interval)
+        if not step:
+            raise SystemExit(f"Backtest supports intervals {', '.join(INTERVAL_MS)}")
+        n = days * 86_400_000 // step
+        cache = Path(__file__).resolve().parent.parent / ".cache"
+        print(f"Loading {days} days of {self.cfg.interval} candles for {', '.join(self.cfg.symbols)} "
+              f"(first run downloads, later runs use the cache)...", flush=True)
+        data = await MarketData(self.cfg.data_key).fetch_history(subs, self.cfg.interval, n, cache_dir=cache)
+        candles = {self.engines[k].symbol: v for k, v in data.items()}
+        settings = bt.apply_overrides(self.cfg.engine, overrides)
+        if do_compare:
+            print()
+            print(bt.compare(candles, settings))
+            return
+        res = bt.run(candles, settings)
+        print()
+        print(f"Rules: {overrides or 'from .env'}")
+        print()
+        print(bt.report(res, self.cfg.risk_pct, show_trades))
+        if csv_path:
+            bt.write_csv(res, csv_path)
+            print()
+            print(f"Trades saved to {csv_path}")
+
     async def list_accounts(self) -> None:
         if not self.trade:
             raise SystemExit("Set MFFP_TRADE_KEY first.")

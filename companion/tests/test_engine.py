@@ -144,3 +144,44 @@ def test_max_rr_skips_far_level_and_caps_fallback():
     plan = next(e.plan for e in ev if e.kind == "ready")
     assert plan.target_name == "0.8R (no level)"
     assert plan.rr == pytest.approx(0.8)
+
+
+def _until(candles, hh, mm):
+    """Candles up to and including the one at hh:mm NY on the scenario day."""
+    cut = ms(at(24, hh, mm))
+    return [c for c in candles if c.t <= cut]
+
+
+def test_open_trade_survives_midnight():
+    cs = _until(long_scenario(), 7, 55)           # filled at 07:50, still open
+    f = Feed(datetime.fromtimestamp(cs[-1].t / 1000, NY) + timedelta(minutes=5))
+    f.base(at(25, 1))                             # drift quietly past midnight
+    f.bar(100.0, 103.0, 99.9, 102.9)              # next day: run to target
+    eng, ev = run(cs + f.candles, Settings(setup_life=1000))
+    assert [e.kind for e in ev][-1] == "target"
+
+
+def test_fill_and_stop_on_same_candle_is_a_loss():
+    cs = _until(long_scenario(), 7, 45)           # READY, waiting for entry 99.9
+    last = cs[-1]
+    cs.append(Candle(last.t + 300_000, 100.3, 100.3, 98.5, 99.5))   # tags entry AND stop, closes inside FVG
+    eng, ev = run(cs)
+    assert [e.kind for e in ev][-2:] == ["filled", "stop"]
+    assert eng.st == IDLE
+
+
+def test_fvg_stop_mode_is_tighter():
+    _, ev = run(long_scenario(), Settings(stop_mode="fvg"))
+    p = next(e.plan for e in ev if e.kind == "ready")
+    assert 99.0 < p.stop < 99.4                    # just below the FVG bottom, not below the 98.8 sweep
+
+
+def test_htf_only_ignores_session_sweeps():
+    _, ev = run(long_scenario(), Settings(sweep_levels="htf"))
+    assert not any(e.kind == "ready" for e in ev)  # scenario only sweeps Asia/London levels
+
+
+def test_trend_bias_blocks_counter_trend_long():
+    # long scenario's entry (99.9) sits below its long EMA (~100) → counter-trend → skipped
+    eng, ev = run(long_scenario(), Settings(bias="trend", bias_len=600))
+    assert not any(e.kind == "ready" for e in ev)

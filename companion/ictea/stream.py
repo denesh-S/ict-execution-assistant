@@ -64,9 +64,10 @@ class MarketData:
         finally:
             self._pending.pop(rid, None)
 
-    async def _history(self, ws, provider: str, coin: str, interval: str, want: int) -> list[Candle]:
+    async def _history(self, ws, provider: str, coin: str, interval: str, want: int,
+                       end: int | None = None, stop_at: int | None = None) -> list[Candle]:
+        """Page backwards from `end` (default: now) until `want` candles, or until reaching `stop_at` (ms)."""
         out: dict[int, Candle] = {}
-        end = None
         while len(out) < want:
             payload = {"provider": provider, "symbol": coin, "interval": interval, "limit": min(1000, want - len(out))}
             if end is not None:
@@ -79,12 +80,18 @@ class MarketData:
             for c in new:
                 out[c.t] = c
             end = min(c.t for c in new) - 1
+            if stop_at is not None and end < stop_at:
+                break
         return sorted(out.values(), key=lambda c: c.t)
 
-    async def fetch_history(self, subs: list[tuple[str, str]], interval: str, history: int) -> dict:
-        """One-off: open a connection, download history for each (provider, coin), close."""
+    async def fetch_history(self, subs: list[tuple[str, str]], interval: str, history: int,
+                            cache_dir=None) -> dict:
+        """One-off: open a connection, download history for each (provider, coin), close.
+        With cache_dir, candles are stored on disk and only missing ones are downloaded."""
         headers = {"Authorization": f"Bearer {self.key}"}
         out = {}
+        if cache_dir is not None:
+            return await self._fetch_cached(subs, interval, history, cache_dir, headers)
         async with connect(URL, additional_headers=headers, ping_interval=20, max_size=None) as ws:
             async def noop(*_):
                 return None
@@ -166,3 +173,42 @@ class MarketData:
                 return
             elif op == "sub_ok":
                 log.info("Subscribed (%s)", msg.get("sub"))
+
+    async def _fetch_cached(self, subs, interval, history, cache_dir, headers) -> dict:
+        from pathlib import Path
+        step = INTERVAL_MS.get(interval, 300_000)
+        cache_dir = Path(cache_dir)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        now = int(time.time() * 1000)
+        start = now - history * step
+        out = {}
+        async with connect(URL, additional_headers=headers, ping_interval=20, max_size=None) as ws:
+            async def noop(*_):
+                return None
+            reader = asyncio.create_task(self._reader(ws, noop))
+            try:
+                for provider, coin in subs:
+                    f = cache_dir / f"{provider}_{coin.replace(':', '-')}_{interval}.json"
+                    have: dict[int, Candle] = {}
+                    if f.exists():
+                        for r in json.loads(f.read_text()):
+                            have[r[0]] = Candle(*r)
+                    if have:
+                        newest, oldest = max(have), min(have)
+                        # newer candles: page back from now until we meet the cache
+                        for c in await self._history(ws, provider, coin, interval, 10**7, stop_at=newest):
+                            have[c.t] = c
+                        # older candles, if the requested range starts before the cache
+                        if start < oldest:
+                            for c in await self._history(ws, provider, coin, interval,
+                                                         (oldest - start) // step + 1, end=oldest - 1):
+                                have[c.t] = c
+                    else:
+                        for c in await self._history(ws, provider, coin, interval, history):
+                            have[c.t] = c
+                    f.write_text(json.dumps([[c.t, c.o, c.h, c.l, c.c] for c in sorted(have.values(), key=lambda c: c.t)]))
+                    out[(provider, coin)] = sorted((c for c in have.values() if c.t >= start), key=lambda c: c.t)
+                    log.info("%s/%s: %d candles (cache %s)", provider, coin, len(out[(provider, coin)]), f.name)
+            finally:
+                reader.cancel()
+        return out
