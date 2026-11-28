@@ -91,7 +91,7 @@ class Settings:
     session_tz: str = "America/New_York"   # timezone the session / killzone times are written in
     asia: str = "2000-0000"
     london: str = "0200-0500"
-    new_york: str = "0700-1000"
+    new_york: str = "0930-1600"   # regular New York session, open to close
     kz_london: str = "0200-0500"
     kz_ny_am: str = "0700-1000"
     kz_ny_pm: str = "1330-1600"

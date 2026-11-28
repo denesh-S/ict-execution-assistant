@@ -188,7 +188,7 @@ def test_trend_bias_blocks_counter_trend_long():
 
 
 def test_new_york_session_levels_created_after_session():
-    eng, _ = run(long_scenario())          # scenario ends at 08:05, still inside the NY session
+    eng, _ = run(long_scenario(), Settings(new_york="0700-1000"))   # scenario ends 08:05, inside the session
     assert not any(l.name.startswith("NY ") for l in eng.levels)
     f = Feed(datetime.fromtimestamp(eng.last_t / 1000, NY) + timedelta(minutes=5))
     f.base(at(24, 10, 5))                  # run past 10:00 NY → NY H / NY L appear
@@ -224,3 +224,12 @@ def test_session_times_can_be_written_in_another_timezone():
     s = Settings(session_tz="Asia/Kolkata", kz_ny_am="1730-2030", kz_london="0000-0001", kz_ny_pm="0000-0001")
     assert _kz_at_utc(2026, 11, 25, 12, 5, s) == "NY AM"
     assert _kz_at_utc(2026, 11, 25, 15, 5, s) == ""
+
+
+def test_default_new_york_box_starts_at_the_0930_open():
+    # 09:30 New York = 14:30 UTC in winter = 20:00 IST
+    eng = Engine("X")
+    assert eng.w_ny == (570, 960)
+    for hh, mm, inside in ((14, 25, False), (14, 30, True), (20, 55, True), (21, 0, False)):
+        dt = datetime(2026, 11, 27, hh, mm, tzinfo=_tz.utc).astimezone(NY)
+        assert in_window(dt.hour * 60 + dt.minute, eng.w_ny) is inside, (hh, mm)
