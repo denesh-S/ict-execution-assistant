@@ -187,7 +187,7 @@ class App:
                 err = str(e)
             buttons = None
             if self.trade and self.notifiers and options:
-                buttons = [(f"✅ Place {r:g}%", f"place:{p.setup_id}:{r:g}") for r, _ in options]
+                buttons = [(f"✅ Place at {r:g}% SL", f"place:{p.setup_id}:{r:g}") for r, _ in options]
                 buttons.append(("❌ Skip", f"skip:{p.setup_id}"))
             msg = await self.notify(self.plan_text(p, sized, err, options), buttons)
             self.pending[p.setup_id] = {"key": key, "msgs": msg}
@@ -381,7 +381,7 @@ class App:
         "0.5%  →  33.333 SP500 ≈ $228,198 · 3x · risk $500 · reward $1,300",
         "1%  →  66.666 SP500 ≈ $456,396 · 5x · risk $1,000 · reward $2,600",
         "",
-        "Each Place button sends the order at that risk WITH the stop-loss and take-profit attached.",
+        "Place at X% SL = you lose X% of the account if the stop-loss is hit. SL and TP are attached.",
         "Press a button to check it works.",
     ])
 
@@ -407,7 +407,7 @@ class App:
         tasks = [asyncio.create_task(n.run(self.on_press)) for n in self.notifiers]
         try:
             msgs = await self.notify(self.TEST_TEXT.format(label=self.cfg.label or "ICT-EA"),
-                                     [(f"✅ Place {r:g}%", f"testplace:{r:g}") for r in self.cfg.risk_options]
+                                     [(f"✅ Place at {r:g}% SL", f"testplace:{r:g}") for r in self.cfg.risk_options]
                                      + [("❌ Skip", "testskip:x")])
             if not msgs:
                 raise SystemExit("The test alert could not be sent. Check the warnings above.")

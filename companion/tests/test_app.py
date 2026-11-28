@@ -74,7 +74,7 @@ def test_ready_alert_has_buttons_and_place_sends_bracket():
     assert "LONG READY" in text and "Position sizing" in text
     assert "Risk         0.50% of $100,000 = $500" in text        # 0.5% risk on the fake $100k account
     assert "Leverage" in text and "max 10x" in text and "margin $" in text
-    assert [b[0] for b in buttons] == ["✅ Place 0.25%", "✅ Place 0.5%", "✅ Place 1%", "❌ Skip"]
+    assert [b[0] for b in buttons] == ["✅ Place at 0.25% SL", "✅ Place at 0.5% SL", "✅ Place at 1% SL", "❌ Skip"]
     assert "Risk buttons" in text and "1%  →" in text
     data = buttons[1][1]                      # the 0.5% button
     assert data.startswith("place:") and data.endswith(":0.5")
