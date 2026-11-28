@@ -1,0 +1,496 @@
+//@version=5
+// ICT Execution Assistant — Step 1: Levels, Sessions & Killzones
+// All times are New York time. The NY day starts at 00:00 NY (same as MFFP's daily-loss reset).
+indicator("ICT Execution Assistant", shorttitle="ICT-EA", overlay=true,
+     max_lines_count=500, max_labels_count=500, max_boxes_count=500)
+
+TZ = "America/New_York"
+
+// ═════════════════════════ INPUTS ═════════════════════════
+grpL = "Levels"
+showPD    = input.bool(true,  "Previous Day High / Low",  group=grpL)
+showPW    = input.bool(true,  "Previous Week High / Low", group=grpL)
+showMO    = input.bool(true,  "Midnight Open (00:00)",    group=grpL)
+show830   = input.bool(true,  "08:30 Open",               group=grpL)
+showAsiaL = input.bool(true,  "Asia High / Low",          group=grpL)
+showLonL  = input.bool(true,  "London High / Low",        group=grpL)
+hideSwept = input.bool(false, "Remove swept levels (instead of greying out)", group=grpL)
+
+grpS = "Sessions (NY time, HHMM-HHMM)"
+asiaSess  = input.string("2000-0000", "Asia",   group=grpS)
+lonSess   = input.string("0200-0500", "London", group=grpS)
+showBoxes = input.bool(true, "Show session range boxes", group=grpS)
+
+grpK = "Killzones (NY time, HHMM-HHMM)"
+showKZ = input.bool(true, "Show killzones", group=grpK)
+kzLon  = input.string("0200-0500", "London KZ", group=grpK)
+kzNYAM = input.string("0700-1000", "NY AM KZ",  group=grpK)
+kzNYPM = input.string("1330-1600", "NY PM KZ",  group=grpK)
+showSB = input.bool(true, "Show Silver Bullet windows", group=grpK)
+sb1    = input.string("0300-0400", "Silver Bullet 1", group=grpK)
+sb2    = input.string("1000-1100", "Silver Bullet 2", group=grpK)
+sb3    = input.string("1400-1500", "Silver Bullet 3", group=grpK)
+
+grpC = "Colours"
+cPD    = input.color(#ff9800, "Prev Day",      group=grpC)
+cPW    = input.color(#e040fb, "Prev Week",     group=grpC)
+cMO    = input.color(#2196f3, "Midnight Open", group=grpC)
+c830   = input.color(#00bcd4, "08:30 Open",    group=grpC)
+cAsia  = input.color(#fdd835, "Asia",          group=grpC)
+cLon   = input.color(#4caf50, "London",        group=grpC)
+cSwept = input.color(#787b86, "Swept level",   group=grpC)
+cKZ    = input.color(color.new(#2962ff, 92), "Killzone bg",      group=grpC)
+cSB    = input.color(color.new(#ff5252, 88), "Silver Bullet bg", group=grpC)
+
+grpX = "Setup detection (Sweep → MSS → FVG)"
+useSetup  = input.bool(true,  "Detect setups",                          group=grpX)
+kzOnly    = input.bool(true,  "Only count sweeps inside killzones",     group=grpX)
+pivLen    = input.int(3,      "Swing strength (bars each side)", minval=1, maxval=10, group=grpX)
+dispMult  = input.float(1.5,  "Displacement: body ≥ x × avg body", step=0.1, group=grpX)
+minFvgAtr = input.float(0.10, "Min FVG size (× ATR)", step=0.05,       group=grpX)
+maxWait   = input.int(30,     "Bars to wait for MSS after sweep",       group=grpX)
+fvgWait   = input.int(10,     "Bars to wait for FVG after MSS",         group=grpX)
+setupLife = input.int(60,     "Bars a ready setup stays valid",         group=grpX)
+showPanel = input.bool(true,  "Show checklist panel",                   group=grpX)
+grpP = "Trade plan"
+acctSize  = input.float(100000, "Account size ($)",          group=grpP)
+riskPct   = input.float(0.5,    "Risk per trade (%)", step=0.1, group=grpP)
+entryMode = input.string("FVG 50% (CE)", "Entry at", options=["FVG 50% (CE)", "FVG edge"], group=grpP)
+slBufAtr  = input.float(0.10,   "Stop buffer beyond sweep (× ATR)", step=0.05, group=grpP)
+minRR     = input.float(2.0,    "Minimum R:R for liquidity target", step=0.5, group=grpP)
+fallbackRR= input.float(2.0,    "Fallback target if no level (R)", step=0.5, group=grpP)
+showPlan  = input.bool(true,    "Draw entry / stop / target lines", group=grpP)
+cSL       = input.color(#ef5350, "Stop line",   group=grpP)
+cTP       = input.color(#26a69a, "Target line", group=grpP)
+cEN       = input.color(#d1d4dc, "Entry line",  group=grpP)
+
+cBull     = input.color(#26a69a, "Bullish", group=grpX)
+cBear     = input.color(#ef5350, "Bearish", group=grpX)
+
+// ═════════════════════════ HELPERS ═════════════════════════
+f_min(string hhmm) =>
+    str.tonumber(str.substring(hhmm, 0, 2)) * 60 + str.tonumber(str.substring(hhmm, 2, 4))
+
+// true if minute-of-day m is inside "HHMM-HHMM" (handles windows that wrap past midnight)
+f_in(float m, string sess) =>
+    st = f_min(str.substring(sess, 0, 4))
+    en = f_min(str.substring(sess, 5, 9))
+    st < en ? (m >= st and m < en) : (m >= st or m < en)
+
+// Works on intraday charts up to 1h
+tfOK  = timeframe.isintraday and timeframe.in_seconds() <= 3600
+tf30  = timeframe.isintraday and timeframe.in_seconds() <= 1800
+
+nyMin = float(hour(time, TZ) * 60 + minute(time, TZ))
+nyDom = dayofmonth(time, TZ)
+mdow  = (dayofweek(time, TZ) + 5) % 7            // Mon=0 … Sun=6
+newDay  = nyDom != nyDom[1]
+newWeek = newDay and mdow < nz(mdow[1], 7)
+
+// Killzones (computed early so sweeps can check them)
+inKZLon  = f_in(nyMin, kzLon)
+inKZNYAM = f_in(nyMin, kzNYAM)
+inKZNYPM = f_in(nyMin, kzNYPM)
+inKZ     = inKZLon or inKZNYAM or inKZNYPM
+kzName   = inKZLon ? "London" : inKZNYAM ? "NY AM" : inKZNYPM ? "NY PM" : ""
+inSB     = f_in(nyMin, sb1) or f_in(nyMin, sb2) or f_in(nyMin, sb3)
+
+// Swings, ATR, displacement
+atr     = ta.atr(14)
+body    = math.abs(close - open)
+avgBody = ta.sma(body, 20)
+ph = ta.pivothigh(high, pivLen, pivLen)
+pl = ta.pivotlow(low, pivLen, pivLen)
+var float lastSH = na
+var int   lastSHBar = na
+var float lastSL = na
+var int   lastSLBar = na
+if not na(ph)
+    lastSH := ph
+    lastSHBar := bar_index - pivLen
+if not na(pl)
+    lastSL := pl
+    lastSLBar := bar_index - pivLen
+
+// Setup state: 0 idle, 1 swept, 2 MSS (waiting FVG), 3 ready (waiting retrace), 4 price in FVG
+var int    st       = 0
+var int    dir      = 0        // +1 long (sell-side swept), -1 short (buy-side swept)
+var string swName   = ""
+var int    swBar    = na
+var float  swExt    = na       // extreme of the sweep (future stop reference)
+var float  mssLvl   = na
+var int    mssFrom  = na
+var int    stBar    = na       // bar the current stage started
+var bool   dispSeen = false
+var float  fvgTop   = na
+var float  fvgBot   = na
+var int    fvgBar   = na
+var box    fvgBox   = na
+var string lastMsg  = "Waiting for sweep"
+
+// Trade plan (fixed when a setup becomes ready)
+var float  pE     = na
+var float  pS     = na
+var float  pT     = na
+var float  pRR    = na
+var float  pQty   = na
+var float  pRisk  = na
+var string pTName = ""
+var line   lnE    = na
+var line   lnS    = na
+var line   lnT    = na
+var label  lbE    = na
+var label  lbS    = na
+var label  lbT    = na
+
+// ═════════════════════════ DAY / WEEK TRACKING ═════════════════════════
+var float dHi = na
+var float dLo = na
+var float pdh = na
+var float pdl = na
+var float wHi = na
+var float wLo = na
+var float pwh = na
+var float pwl = na
+var int   daysSeen = 0
+var int weeksSeen = 0
+var bool  pwhTaken = false
+var bool pwlTaken = false
+
+if newWeek
+    pwh := wHi, pwl := wLo
+    wHi := high, wLo := low
+    weeksSeen += 1
+    pwhTaken := false, pwlTaken := false
+else
+    wHi := na(wHi) ? high : math.max(wHi, high)
+    wLo := na(wLo) ? low  : math.min(wLo, low)
+
+if newDay
+    pdh := dHi, pdl := dLo
+    dHi := high, dLo := low
+    daysSeen += 1
+else
+    dHi := na(dHi) ? high : math.max(dHi, high)
+    dLo := na(dLo) ? low  : math.min(dLo, low)
+
+// ═════════════════════════ LEVEL STORAGE ═════════════════════════
+var lvLine  = array.new_line()
+var lvLab   = array.new_label()
+var lvPrice = array.new_float()
+var lvKind  = array.new_int()      // 1 = buy-side liquidity (high), -1 = sell-side (low), 0 = reference (no sweep)
+var lvBorn  = array.new_int()
+var lvLive  = array.new_bool()
+var lvName  = array.new_string()
+var boxes   = array.new_box()
+
+f_add(string name, float price, int kind, color col) =>
+    l  = line.new(bar_index, price, bar_index + 1, price, color=col, width=1,
+         style = kind == 0 ? line.style_dotted : line.style_dashed)
+    lb = label.new(bar_index + 2, price, name + "  " + str.tostring(price, format.mintick),
+         style=label.style_label_left, color=color.new(color.black, 100), textcolor=col, size=size.small)
+    array.push(lvLine, l)
+    array.push(lvLab, lb)
+    array.push(lvPrice, price)
+    array.push(lvKind, kind)
+    array.push(lvBorn, bar_index)
+    array.push(lvLive, true)
+    array.push(lvName, name)
+
+f_keepBox(box b) =>
+    array.push(boxes, b)
+    if array.size(boxes) > 12
+        box.delete(array.shift(boxes))
+
+// ═════════════════════════ 1) UPDATE EXISTING LEVELS (extend + sweep check) ═════════════════════════
+if array.size(lvLine) > 0
+    for i = 0 to array.size(lvLine) - 1
+        if array.get(lvLive, i)
+            l  = array.get(lvLine, i)
+            lb = array.get(lvLab, i)
+            k  = array.get(lvKind, i)
+            p  = array.get(lvPrice, i)
+            line.set_x2(l, bar_index)
+            label.set_x(lb, bar_index + 2)
+            swept = bar_index > array.get(lvBorn, i) and ((k == 1 and high > p) or (k == -1 and low < p))
+            if swept
+                array.set(lvLive, i, false)
+                nm = array.get(lvName, i)
+                // ── start a new setup candidate on a liquidity sweep ──
+                nd   = k == -1 ? 1 : -1
+                tgt  = nd == 1 ? lastSH : lastSL
+                okKZ = not kzOnly or inKZ
+                okSt = not na(tgt) and (nd == 1 ? tgt > close : tgt < close)
+                if useSetup and tfOK and okKZ and okSt and st != 4
+                    dir      := nd
+                    swName   := nm
+                    swBar    := bar_index
+                    swExt    := nd == 1 ? low : high
+                    mssLvl   := tgt
+                    mssFrom  := nd == 1 ? lastSHBar : lastSLBar
+                    st       := 1
+                    stBar    := bar_index
+                    dispSeen := false
+                    fvgTop   := na
+                    fvgBot   := na
+                    fvgBar   := na
+                    lastMsg  := "Swept " + nm
+                    label.new(bar_index, nd == 1 ? low : high, "Sweep\n" + nm,
+                         style = nd == 1 ? label.style_label_up : label.style_label_down,
+                         color = color.new(nd == 1 ? cBull : cBear, 20), textcolor=color.white, size=size.tiny)
+                if nm == "PWH"
+                    pwhTaken := true
+                if nm == "PWL"
+                    pwlTaken := true
+                if hideSwept
+                    line.delete(l)
+                    label.delete(lb)
+                else
+                    line.set_color(l, cSwept)
+                    line.set_style(l, line.style_dotted)
+                    label.set_text(lb, nm + " ✕")
+                    label.set_textcolor(lb, cSwept)
+
+// ═════════════════════════ 2) NEW NY DAY: clear old levels, draw daily levels ═════════════════════════
+if tfOK and newDay
+    if array.size(lvLine) > 0
+        for i = 0 to array.size(lvLine) - 1
+            line.delete(array.get(lvLine, i))
+            label.delete(array.get(lvLab, i))
+    array.clear(lvLine), array.clear(lvLab), array.clear(lvPrice), array.clear(lvKind)
+    array.clear(lvBorn), array.clear(lvLive), array.clear(lvName)
+
+    if showPW and weeksSeen >= 2
+        if not pwhTaken
+            f_add("PWH", pwh, 1, cPW)
+        if not pwlTaken
+            f_add("PWL", pwl, -1, cPW)
+    if showPD and daysSeen >= 2
+        f_add("PDH", pdh, 1, cPD)
+        f_add("PDL", pdl, -1, cPD)
+    if showMO
+        f_add("Midnight Open", open, 0, cMO)
+
+// 08:30 open (only on 30m and lower, so the bar actually opens at/near 08:30)
+cross830 = nyMin >= 510 and (newDay or nyMin[1] < 510)
+if tfOK and tf30 and show830 and cross830 and not newDay
+    f_add("08:30 Open", open, 0, c830)
+
+// ═════════════════════════ 3) SESSIONS: Asia & London range ═════════════════════════
+inAsia = f_in(nyMin, asiaSess)
+inLon  = f_in(nyMin, lonSess)
+
+var float aHi = na
+var float aLo = na
+var box aBox = na
+var float lHi = na
+var float lLo = na
+var box lBox = na
+
+// Asia
+if tfOK and inAsia and not inAsia[1]
+    aHi := high, aLo := low
+    aBox := na
+    if showBoxes
+        aBox := box.new(bar_index, high, bar_index, low, border_color=color.new(cAsia, 40),
+             bgcolor=color.new(cAsia, 90), text="Asia", text_color=cAsia)
+        f_keepBox(aBox)
+else if tfOK and inAsia
+    aHi := math.max(aHi, high), aLo := math.min(aLo, low)
+    if not na(aBox)
+        box.set_top(aBox, aHi), box.set_bottom(aBox, aLo), box.set_right(aBox, bar_index)
+if tfOK and showAsiaL and not inAsia and inAsia[1] and not na(aHi)
+    f_add("Asia H", aHi, 1, cAsia)
+    f_add("Asia L", aLo, -1, cAsia)
+
+// London
+if tfOK and inLon and not inLon[1]
+    lHi := high, lLo := low
+    lBox := na
+    if showBoxes
+        lBox := box.new(bar_index, high, bar_index, low, border_color=color.new(cLon, 40),
+             bgcolor=color.new(cLon, 90), text="London", text_color=cLon)
+        f_keepBox(lBox)
+else if tfOK and inLon
+    lHi := math.max(lHi, high), lLo := math.min(lLo, low)
+    if not na(lBox)
+        box.set_top(lBox, lHi), box.set_bottom(lBox, lLo), box.set_right(lBox, bar_index)
+if tfOK and showLonL and not inLon and inLon[1] and not na(lHi)
+    f_add("London H", lHi, 1, cLon)
+    f_add("London L", lLo, -1, cLon)
+
+// ═════════════════════════ 4) KILLZONES & SILVER BULLET ═════════════════════════
+bgcolor(tfOK and showKZ and inKZ ? cKZ : na, title="Killzone")
+bgcolor(tfOK and showSB and inSB ? cSB : na, title="Silver Bullet")
+
+// ═════════════════════════ 5) SETUP ENGINE: Sweep → MSS (+displacement) → FVG → retrace ═════════════════════════
+bullGap = low > high[2] and (low - high[2]) >= minFvgAtr * atr
+bearGap = high < low[2] and (low[2] - high) >= minFvgAtr * atr
+dirCol  = dir == 1 ? cBull : cBear
+
+if useSetup and tfOK
+    // New NY day: start fresh
+    if newDay and st != 0
+        st := 0
+        lastMsg := "New day: waiting for sweep"
+
+    // ── Stage 1: swept, waiting for MSS with displacement ──
+    if st == 1 and bar_index > swBar
+        swExt := dir == 1 ? math.min(swExt, low) : math.max(swExt, high)
+        if (dir == 1 ? close > open : close < open) and body >= dispMult * avgBody
+            dispSeen := true
+        if dir == 1 and bullGap and bar_index - 2 >= swBar
+            fvgTop := low
+            fvgBot := high[2]
+            fvgBar := bar_index - 2
+        if dir == -1 and bearGap and bar_index - 2 >= swBar
+            fvgTop := low[2]
+            fvgBot := high
+            fvgBar := bar_index - 2
+        broke = dir == 1 ? close > mssLvl : close < mssLvl
+        if broke and dispSeen
+            line.new(mssFrom, mssLvl, bar_index, mssLvl, color=dirCol, width=2)
+            label.new(math.round((mssFrom + bar_index) / 2), mssLvl, "MSS",
+                 style = dir == 1 ? label.style_label_down : label.style_label_up,
+                 color=color.new(color.black, 100), textcolor=dirCol, size=size.small)
+            st      := na(fvgTop) ? 2 : 3
+            stBar   := bar_index
+            lastMsg := "MSS confirmed"
+        else if broke
+            st      := 0
+            lastMsg := "Cancelled: break had no displacement"
+        else if bar_index - swBar > maxWait
+            st      := 0
+            lastMsg := "Expired: no MSS after " + swName + " sweep"
+
+    // ── Stage 2: MSS done, waiting for an FVG ──
+    if st == 2 and bar_index > stBar
+        if dir == 1 ? close < swExt : close > swExt
+            st      := 0
+            lastMsg := "Invalidated: sweep extreme broken"
+        else if dir == 1 and bullGap
+            fvgTop := low
+            fvgBot := high[2]
+            fvgBar := bar_index - 2
+            st     := 3
+            stBar  := bar_index
+        else if dir == -1 and bearGap
+            fvgTop := low[2]
+            fvgBot := high
+            fvgBar := bar_index - 2
+            st     := 3
+            stBar  := bar_index
+        else if bar_index - stBar > fvgWait
+            st      := 0
+            lastMsg := "Expired: no FVG after MSS"
+
+    // ── Stage 3: setup ready, waiting for price to retrace into the FVG ──
+    if st == 3 and bar_index > stBar
+        if dir == 1 ? close < fvgBot : close > fvgTop
+            st      := 0
+            lastMsg := "Invalidated: FVG closed through"
+        else if dir == 1 ? high >= pT : low <= pT
+            st      := 0
+            lastMsg := "Missed: target hit before entry"
+        else if dir == 1 ? low <= pE : high >= pE
+            st      := 4
+            stBar   := bar_index
+            lastMsg := "Entry filled"
+        else if bar_index - stBar > setupLife
+            st      := 0
+            lastMsg := "Expired: price never returned to entry"
+
+    // ── Stage 4: entry filled, managing until stop or target ──
+    if st == 4 and bar_index > stBar
+        if dir == 1 ? low <= pS : high >= pS
+            st      := 0
+            lastMsg := "Stop hit (-1R)"
+        else if dir == 1 ? high >= pT : low <= pT
+            st      := 0
+            lastMsg := "Target hit (+" + str.tostring(pRR, "#.#") + "R) at " + pTName
+        else if bar_index - stBar > setupLife
+            st      := 0
+            lastMsg := "Setup ended (time)"
+
+// FVG box: create when a setup becomes ready, extend while active, grey out when it ends
+enter3 = st == 3 and nz(st[1]) != 3 and nz(st[1]) != 4
+if enter3
+    fvgBox := box.new(fvgBar, fvgTop, bar_index, fvgBot, border_color=color.new(dirCol, 30),
+         bgcolor=color.new(dirCol, 80), text="FVG", text_color=dirCol)
+
+    // ── Build the trade plan ──
+    pE    := entryMode == "FVG edge" ? (dir == 1 ? fvgTop : fvgBot) : (fvgTop + fvgBot) / 2
+    pS    := dir == 1 ? swExt - slBufAtr * atr : swExt + slBufAtr * atr
+    pRisk := math.abs(pE - pS)
+    // Target: nearest untaken liquidity level in the trade direction that gives at least min R:R
+    pT     := na
+    pTName := ""
+    if array.size(lvLine) > 0 and pRisk > 0
+        for i = 0 to array.size(lvLine) - 1
+            want = dir == 1 ? 1 : -1
+            if array.get(lvLive, i) and array.get(lvKind, i) == want
+                lp = array.get(lvPrice, i)
+                rr = (dir == 1 ? lp - pE : pE - lp) / pRisk
+                if rr >= minRR and (na(pT) or (dir == 1 ? lp < pT : lp > pT))
+                    pT     := lp
+                    pTName := array.get(lvName, i)
+    if na(pT)
+        pT     := dir == 1 ? pE + fallbackRR * pRisk : pE - fallbackRR * pRisk
+        pTName := str.tostring(fallbackRR, "#.#") + "R (no level)"
+    pRR  := pRisk > 0 ? math.abs(pT - pE) / pRisk : na
+    pQty := pRisk > 0 ? (acctSize * riskPct / 100) / pRisk : na
+
+    if showPlan
+        lnE := line.new(bar_index, pE, bar_index + 1, pE, color=cEN, width=1)
+        lnS := line.new(bar_index, pS, bar_index + 1, pS, color=cSL, width=1)
+        lnT := line.new(bar_index, pT, bar_index + 1, pT, color=cTP, width=1)
+        lbE := label.new(bar_index + 2, pE, "Entry " + str.tostring(pE, format.mintick),
+             style=label.style_label_left, color=color.new(color.black, 100), textcolor=cEN, size=size.small)
+        lbS := label.new(bar_index + 2, pS, "SL " + str.tostring(pS, format.mintick),
+             style=label.style_label_left, color=color.new(color.black, 100), textcolor=cSL, size=size.small)
+        lbT := label.new(bar_index + 2, pT, "TP " + str.tostring(pT, format.mintick) + "  (" + pTName + ")",
+             style=label.style_label_left, color=color.new(color.black, 100), textcolor=cTP, size=size.small)
+
+if (st == 3 or st == 4) and not na(fvgBox)
+    box.set_right(fvgBox, bar_index)
+if (st == 3 or st == 4) and showPlan and not na(lnE)
+    line.set_x2(lnE, bar_index), line.set_x2(lnS, bar_index), line.set_x2(lnT, bar_index)
+    label.set_x(lbE, bar_index + 2), label.set_x(lbS, bar_index + 2), label.set_x(lbT, bar_index + 2)
+if st == 0 and nz(st[1]) >= 3 and not na(fvgBox)
+    box.set_bgcolor(fvgBox, color.new(cSwept, 88))
+    box.set_border_color(fvgBox, color.new(cSwept, 60))
+
+// ═════════════════════════ 6) CHECKLIST PANEL ═════════════════════════
+var table tb = table.new(position.top_right, 2, 11,bgcolor=color.new(#131722, 10),
+     border_width=1, border_color=color.new(color.gray, 70))
+
+f_row(int r, string a, string b, color bc) =>
+    table.cell(tb, 0, r, a, text_color=color.silver, text_size=size.small, text_halign=text.align_left)
+    table.cell(tb, 1, r, b, text_color=color.white,  text_size=size.small, text_halign=text.align_left, bgcolor=bc)
+
+if showPanel and tfOK and barstate.islast
+    dTxt  = dir == 1 ? "LONG" : dir == -1 ? "SHORT" : "-"
+    none  = color.new(color.black, 100)
+    mssTx = st >= 2 ? "✅ " + str.tostring(mssLvl, format.mintick) :
+         st == 1 ? "⏳ close " + (dir == 1 ? "> " : "< ") + str.tostring(mssLvl, format.mintick) : "⏳"
+    fvgTx = st >= 3 ? "✅ " + str.tostring(fvgBot, format.mintick) + " – " + str.tostring(fvgTop, format.mintick) :
+         st == 2 ? "⏳ waiting" : "⏳"
+    stTx  = st == 0 ? lastMsg :
+         st == 1 ? "Wait for MSS" :
+         st == 2 ? "Wait for FVG" :
+         st == 3 ? dTxt + " READY: limit at " + str.tostring(pE, format.mintick) :
+                   "IN TRADE: manage to SL / TP"
+    stBg  = st == 3 ? color.new(dirCol, 55) : st == 4 ? color.new(dirCol, 20) : none
+    f_row(0, "ICT-EA", st >= 1 ? dTxt : "-", none)
+    f_row(1, "Killzone", inKZ ? "✅ " + kzName : "❌ outside", none)
+    f_row(2, "Sweep", st >= 1 ? "✅ " + swName : "⏳", none)
+    f_row(3, "MSS + disp.", mssTx, none)
+    f_row(4, "FVG", fvgTx, none)
+    hasPlan = st >= 3 and not na(pE)
+    f_row(5, "Entry",  hasPlan ? str.tostring(pE, format.mintick) + (entryMode == "FVG edge" ? " (edge)" : " (CE)") : "-", none)
+    f_row(6, "Stop",   hasPlan ? str.tostring(pS, format.mintick) + "  (beyond sweep)" : "-", none)
+    f_row(7, "Target", hasPlan ? str.tostring(pT, format.mintick) + "  (" + pTName + ")" : "-", none)
+    f_row(8, "R:R",    hasPlan ? str.tostring(pRR, "#.##") + "R" : "-", none)
+    f_row(9, "Size",   hasPlan ? str.tostring(pQty, "#.####") + "  ≈ $" + str.tostring(pQty * pE, "#,###") +
+         "  (risk $" + str.tostring(acctSize * riskPct / 100, "#,###") + ")" : "-", none)
+    f_row(10, "Status", stTx, stBg)
