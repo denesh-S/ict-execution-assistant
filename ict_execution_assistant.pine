@@ -332,7 +332,7 @@ dirCol  = dir == 1 ? cBull : cBear
 
 if useSetup and tfOK
     // New NY day: start fresh
-    if newDay and st != 0
+    if newDay and st != 0 and st != 4      // an open trade keeps running past midnight
         st := 0
         lastMsg := "New day: waiting for sweep"
 
