@@ -33,6 +33,14 @@ class App:
         self.notifiers: list = []
         if cfg.has_telegram:
             self.notifiers.append(Telegram(cfg.telegram_token, cfg.telegram_chat))
+        if bool(cfg.discord_token) != bool(cfg.discord_channel):
+            log.warning("Discord is half-configured: need BOTH DISCORD_BOT_TOKEN and DISCORD_CHANNEL_ID "
+                        "(token %s, channel %s)", "set" if cfg.discord_token else "MISSING",
+                        "set" if cfg.discord_channel else "MISSING")
+        if bool(cfg.telegram_token) != bool(cfg.telegram_chat):
+            log.warning("Telegram is half-configured: need BOTH TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
+        if cfg.has_discord and not cfg.discord_owner:
+            log.warning("DISCORD_OWNER_ID is not set: Discord buttons will be disabled")
         if cfg.has_discord:
             from .discord_bot import DiscordNotifier      # optional dependency
             self.notifiers.append(DiscordNotifier(cfg.discord_token, cfg.discord_channel, cfg.discord_owner))
