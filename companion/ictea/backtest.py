@@ -6,10 +6,16 @@ every trade in R (1R = the distance from entry to stop):
   stop hit    → -1R   (a candle that tags both entry and stop counts as a loss)
   time limit  → the open profit/loss at that candle's close
 Setups that never fill (missed / expired / invalidated / skipped) score 0.
+
+Costs: every trade pays the commission twice (open + close) and the hourly
+swap for each started hour it is held, converted to R and subtracted.
+MyFundedPerps rates: indices/FX 0.0025% per fill, stocks/commodities 0.005%,
+crypto 0.03%; swap per day: indices/stocks/commodities 0.015%, crypto 0.03%.
 """
 from __future__ import annotations
 
 import csv
+import math
 import dataclasses
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -44,7 +50,8 @@ class Trade:
     sweep: str
     killzone: str
     result: str          # target | stop | time
-    r: float
+    r: float             # net of fees
+    fee_r: float = 0.0   # fees paid, in R
 
 
 @dataclass
@@ -55,6 +62,12 @@ class Result:
     not_filled: Counter = field(default_factory=Counter)
     skipped: Counter = field(default_factory=Counter)
     candles: dict[str, int] = field(default_factory=dict)
+    fee_pct: float = 0.0
+    swap_pct_day: float = 0.0
+
+    @property
+    def fees_r(self) -> float:
+        return sum(t.fee_r for t in self.trades)
 
     # ── stats ──
     @property
@@ -114,8 +127,19 @@ class Result:
         return dict(out)
 
 
-def run(candles: dict[str, list[Candle]], settings: Settings) -> Result:
-    res = Result(settings=settings)
+def trade_fee_r(entry: float, stop: float, fill_t: int, exit_t: int, fee_pct: float, swap_pct_day: float) -> float:
+    """Commission (open + close) plus hourly swap for each started hour, in R."""
+    risk = abs(entry - stop)
+    if risk <= 0:
+        return 0.0
+    hours = max(0, math.ceil((exit_t - fill_t) / 3_600_000))
+    cost_per_unit = entry * (2 * fee_pct / 100 + swap_pct_day / 100 / 24 * hours)
+    return cost_per_unit / risk
+
+
+def run(candles: dict[str, list[Candle]], settings: Settings, fee_pct: float = 0.0,
+        swap_pct_day: float = 0.0) -> Result:
+    res = Result(settings=settings, fee_pct=fee_pct, swap_pct_day=swap_pct_day)
     for sym, cs in candles.items():
         res.candles[sym] = len(cs)
         eng = Engine(sym, settings)
@@ -141,8 +165,10 @@ def run(candles: dict[str, list[Candle]], settings: Settings) -> Result:
                     else:
                         r, how = (c.c - p.entry) * p.direction / risk, "time"
                     setup_t = int(p.setup_id.rsplit("-", 1)[1])
-                    res.trades.append(Trade(sym, p.direction, setup_t, fill_t or c.t, c.t, p.entry, p.stop,
-                                            p.target, p.target_name, p.sweep_name, p.killzone, how, r))
+                    ft = fill_t or c.t
+                    fee = trade_fee_r(p.entry, p.stop, ft, c.t, fee_pct, swap_pct_day)
+                    res.trades.append(Trade(sym, p.direction, setup_t, ft, c.t, p.entry, p.stop,
+                                            p.target, p.target_name, p.sweep_name, p.killzone, how, r - fee, fee))
                     fill_t = None
     return res
 
@@ -201,7 +227,9 @@ def report(res: Result, risk_pct: float, show_trades: bool = True) -> str:
         L.append(f"  Skipped by filter {sum(res.skipped.values())}   {dict(res.skipped)}")
     L += [
         f"  Win rate          {res.win_rate:.0%}",
-        f"  Total             {res.total_r:+.1f}R   (avg {res.avg_r:+.2f}R per trade)",
+        f"  Total             {res.total_r:+.1f}R   (avg {res.avg_r:+.2f}R per trade, after fees)",
+        f"  Fees              {res.fees_r:.1f}R   (avg {res.fees_r / res.filled if res.filled else 0:.3f}R per trade · "
+        f"{res.fee_pct:g}% per fill, {res.swap_pct_day:g}% swap per day)",
         f"  Profit factor     {'∞' if pf == float('inf') else f'{pf:.2f}'}",
         f"  Max drawdown      {res.max_drawdown_r:.1f}R   · worst losing streak {res.worst_streak} · worst day {res.worst_day_r:+.1f}R",
         "",
@@ -224,15 +252,17 @@ def report(res: Result, risk_pct: float, show_trades: bool = True) -> str:
     return "\n".join(L)
 
 
-def compare(candles: dict[str, list[Candle]], base: Settings) -> str:
+def compare(candles: dict[str, list[Candle]], base: Settings, fee_pct: float = 0.0,
+            swap_pct_day: float = 0.0) -> str:
     L = [f"{'Rules':<36} {'setups':>6} {'filled':>6} {'win%':>5} {'avg R':>6} {'total R':>8} {'PF':>5} {'maxDD':>6}",
          "─" * 84]
     for name, ov in PRESETS:
-        r = run(candles, apply_overrides(base, ov))
+        r = run(candles, apply_overrides(base, ov), fee_pct, swap_pct_day)
         pf = r.profit_factor
         L.append(f"{name:<36} {r.setups:>6} {r.filled:>6} {r.win_rate:>5.0%} {r.avg_r:>+6.2f} {r.total_r:>+8.1f} "
                  f"{'∞' if pf == float('inf') else f'{pf:.2f}':>5} {r.max_drawdown_r:>5.1f}R")
     L.append("")
+    L.append(f"Results are after fees ({fee_pct:g}% per fill, {swap_pct_day:g}% swap per day).")
     L.append("Each row changes only the listed rule (on top of your .env / --set settings).")
     L.append("Prefer rules that win on MANY trades and several markets; a big number on few trades is usually luck.")
     return "\n".join(L)
@@ -242,8 +272,8 @@ def write_csv(res: Result, path: str) -> None:
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["symbol", "direction", "setup_ny", "fill_ny", "exit_ny", "entry", "stop", "target",
-                    "target_name", "sweep", "killzone", "result", "r"])
+                    "target_name", "sweep", "killzone", "result", "r_net", "fee_r"])
         for t in sorted(res.trades, key=lambda t: t.fill_t):
             w.writerow([t.symbol, "long" if t.direction == 1 else "short", _ny(t.setup_t), _ny(t.fill_t),
                         _ny(t.exit_t), t.entry, t.stop, t.target, t.target_name, t.sweep, t.killzone,
-                        t.result, round(t.r, 3)])
+                        t.result, round(t.r, 3), round(t.fee_r, 4)])

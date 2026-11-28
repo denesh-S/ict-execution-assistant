@@ -62,11 +62,20 @@ class App:
     # ───────────── setup ─────────────
     async def prepare(self) -> list[tuple[str, str]]:
         self.markets = await self.public.markets()
+        venues = await self.public.all_venues() if self.cfg.venues else {}
         subs = []
         for sym in self.cfg.symbols:
             m = self.markets.get(sym) or self.markets.get(ALIASES.get(sym, ""))
             if not m:
                 raise SystemExit(f"Unknown symbol {sym}. Known: {', '.join(sorted(self.markets))}")
+            want = self.cfg.venues.get(sym) or self.cfg.venues.get(m["symbol"])
+            if want and want != m["provider"]:
+                alt = venues.get((m["symbol"], want))
+                if not alt:
+                    have = sorted(p for (s, p) in venues if s == m["symbol"])
+                    raise SystemExit(f"{sym} has no '{want}' venue. Available: {', '.join(have)}")
+                log.info("%s: using %s venue (%s) instead of the default %s", sym, want, alt["market_id"], m["provider"])
+                m = alt
             key = (m["provider"], m["coin"])
             self.engines[key] = Engine(sym, self.cfg.engine)
             self.market_of[sym] = m
@@ -299,9 +308,9 @@ class App:
         settings = bt.apply_overrides(self.cfg.engine, overrides)
         if do_compare:
             print()
-            print(bt.compare(candles, settings))
+            print(bt.compare(candles, settings, self.cfg.fee_pct, self.cfg.swap_pct_day))
             return
-        res = bt.run(candles, settings)
+        res = bt.run(candles, settings, self.cfg.fee_pct, self.cfg.swap_pct_day)
         print()
         import dataclasses
         from .engine import Settings

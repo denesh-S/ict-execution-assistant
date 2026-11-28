@@ -28,6 +28,8 @@ def main() -> None:
                     help="change a rule, e.g. --set stop_mode=fvg --set bias=trend (repeatable)")
     bt.add_argument("--compare", action="store_true", help="compare a set of rule variations side by side")
     bt.add_argument("--csv", help="save every trade to this CSV file")
+    bt.add_argument("--venue", action="append", default=[], metavar="SYMBOL=PROVIDER",
+                    help="use another venue's data, e.g. --venue SP500=ostium (repeatable)")
     bt.add_argument("--no-trades", action="store_true", help="hide the per-trade list")
     args = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):      # emoji / box characters on any Windows console
@@ -43,6 +45,8 @@ def main() -> None:
     cfg = config.load(args.env)
     if args.symbols:
         cfg.symbols = [x.strip().upper() for x in args.symbols.split(",") if x.strip()]
+    for v in args.venue:
+        cfg.venues.update(config.parse_venues(v))
     overrides = {}
     for kv in args.set:
         if "=" not in kv:

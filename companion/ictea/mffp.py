@@ -52,6 +52,11 @@ class MffpRest:
         data = (await self._req("GET", "/markets"))["data"]
         return {m["symbol"]: m for m in data if m.get("default_venue", True)}
 
+    async def all_venues(self) -> dict[tuple[str, str], dict]:
+        """Every venue of every market, keyed by (symbol, provider)."""
+        data = (await self._req("GET", "/markets", params={"venues": "all"}))["data"]
+        return {(m["symbol"], m["provider"]): m for m in data}
+
     # ── account ──
     async def accounts(self) -> list[dict]:
         return (await self._req("GET", "/accounts"))["data"]

@@ -33,3 +33,12 @@ def test_compare_runs_all_presets():
     out = bt.compare({"BTC": long_scenario()}, Settings())
     for name, _ in bt.PRESETS:
         assert name in out
+
+
+def test_fees_are_converted_to_r_and_subtracted():
+    # entry 100, stop 99 → 1R = 1.0; 0.1%/fill → 0.2 round trip; 2.4%/day swap held 1h → 0.1
+    assert bt.trade_fee_r(100, 99, 0, 3_600_000, 0.1, 2.4) == pytest.approx(0.3)
+    gross = bt.run({"BTC": long_scenario()}, Settings())
+    net = bt.run({"BTC": long_scenario()}, Settings(), fee_pct=0.03, swap_pct_day=0.03)
+    assert net.trades[0].fee_r > 0
+    assert net.total_r == pytest.approx(gross.total_r - net.trades[0].fee_r)

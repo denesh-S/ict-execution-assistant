@@ -46,6 +46,9 @@ class Config:
     discord_channel: str = ""
     discord_owner: str = ""
     label: str = ""
+    fee_pct: float = 0.0025         # commission per fill, % of notional (MFFP indices rate)
+    swap_pct_day: float = 0.015     # holding cost per day, % of notional (MFFP indices rate)
+    venues: dict = field(default_factory=dict)     # symbol -> provider override, e.g. {"SP500": "ostium"}
     notify_steps: bool = True
     engine: Settings = field(default_factory=Settings)
 
@@ -107,6 +110,18 @@ def engine_settings() -> Settings:
     return dataclasses.replace(base, **values)
 
 
+def parse_venues(spec: str) -> dict:
+    """'SP500=ostium, NAS100=composite' -> {'SP500': 'ostium', 'NAS100': 'composite'}"""
+    out = {}
+    for part in spec.split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip().upper()] = v.strip().lower()
+        elif part.strip():
+            raise SystemExit(f"Bad VENUES entry '{part.strip()}'. Use SYMBOL=provider, e.g. SP500=ostium")
+    return out
+
+
 def load(env_file: str | None = None) -> Config:
     load_dotenv(Path(env_file) if env_file else Path.cwd() / ".env")
     e = os.environ.get
@@ -126,6 +141,9 @@ def load(env_file: str | None = None) -> Config:
         discord_channel=e("DISCORD_CHANNEL_ID", ""),
         discord_owner=e("DISCORD_OWNER_ID", ""),
         label=e("BOT_LABEL", ""),
+        fee_pct=_f("FEE_PCT", 0.0025),
+        swap_pct_day=_f("SWAP_PCT_DAY", 0.015),
+        venues=parse_venues(e("VENUES", "")),
         notify_steps=_b("NOTIFY_STEPS", True),
         engine=engine_settings(),
     )

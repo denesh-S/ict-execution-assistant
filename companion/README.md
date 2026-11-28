@@ -110,6 +110,15 @@ Rules you can change with `--set`:
 | `setup_life`, `max_wait`, `fvg_wait` | candles | How long each stage may wait |
 | `disp_mult`, `piv_len`, `min_fvg_atr`, `kz_only` | | Detection sensitivity |
 
+**Fees:** results are after MyFundedPerps costs: commission on the entry and the exit, plus the hourly swap for as long as the trade is open. Set the rates with `FEE_PCT` and `SWAP_PCT_DAY` in `.env`:
+
+| Asset class | `FEE_PCT` (per fill) | `SWAP_PCT_DAY` |
+|---|---|---|
+| Indices | 0.0025 | 0.015 |
+| Crypto | 0.03 | 0.03 |
+
+**Longer history:** some markets have more history on another venue. For example, Ostium has about 2 years of SP500 data, while the default venue has a few weeks. Use it for backtests with `--venue SP500=ostium`, or set `VENUES=SP500=ostium` in `.env`. `VENUES` also changes which venue the live bot trades, so for live use, prefer the default venue.
+
 A rule is only worth switching on if it holds up over **many trades and several markets**. A big number from a handful of trades is usually luck.
 
 `scan` is the quickest way to check the logic. It prints each setup with its entry, stop, target and result, then a summary.
