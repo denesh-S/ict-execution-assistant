@@ -12,6 +12,23 @@ class SizedOrder:
     risk_usd: float
     notional: float
     notes: list[str] = field(default_factory=list)
+    balance: float = 0.0
+    max_leverage: float = 1.0
+
+    @property
+    def risk_pct(self) -> float:
+        """Loss at the stop, as % of the account."""
+        return self.risk_usd / self.balance * 100 if self.balance else 0.0
+
+    @property
+    def position_pct(self) -> float:
+        """Position value as % of the account (100% = 1x exposure)."""
+        return self.notional / self.balance * 100 if self.balance else 0.0
+
+    @property
+    def margin(self) -> float:
+        """Margin the position ties up at the chosen leverage."""
+        return self.notional / self.leverage if self.leverage else self.notional
 
 
 class SizingError(Exception):
@@ -77,4 +94,5 @@ def size_order(
     else:
         leverage = 1
     leverage = int(min(leverage, max_leverage))
-    return SizedOrder(size=size, leverage=leverage, risk_usd=size * dist, notional=notional, notes=notes)
+    return SizedOrder(size=size, leverage=leverage, risk_usd=size * dist, notional=notional, notes=notes,
+                      balance=balance, max_leverage=max_leverage)

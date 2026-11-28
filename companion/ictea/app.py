@@ -118,7 +118,7 @@ class App:
                       size_step=m["size_step"], min_size=m["min_size"], min_notional=m["min_notional"],
                       max_leverage=m["max_leverage"])
         if not self.trade:
-            return size_order(balance=self.cfg.account_size, available=None, daily_loss_room=None,
+            return size_order(balance=self.cfg.account_size, available=self.cfg.account_size, daily_loss_room=None,
                               max_drawdown_room=None, **common)
         acct = await self.trade.account(self.account_id)
         risk = acct.get("risk") or {}
@@ -138,8 +138,15 @@ class App:
             f"Take-profit  {fmt(plan.target)}  ({plan.target_name} · +{plan.rr:.2f}R)",
         ]
         if sized:
-            lines.append(f"Size         {sized.size:g} {plan.symbol} ≈ ${sized.notional:,.0f} · "
-                         f"risk ${sized.risk_usd:,.0f} · {sized.leverage}x")
+            lines += [
+                "",
+                "📐 Position sizing",
+                f"Risk         {sized.risk_pct:.2f}% of ${sized.balance:,.0f} = ${sized.risk_usd:,.0f} if stopped out",
+                f"Position     {sized.size:g} {plan.symbol} ≈ ${sized.notional:,.0f} "
+                f"({sized.position_pct:.0f}% of account)",
+                f"Leverage     {sized.leverage}x (max {sized.max_leverage:g}x) · margin ${sized.margin:,.0f}",
+                f"Reward       ${sized.risk_usd * plan.rr:,.0f} at take-profit",
+            ]
             lines += [f"⚠ {n}" for n in sized.notes]
         if err:
             lines.append(f"⛔ {err}")
@@ -337,7 +344,12 @@ class App:
         "Entry        6,846.00 (limit order)",
         "Stop-loss    6,831.00  (-1R)",
         "Take-profit  6,885.00  (PDH · +2.60R)",
-        "Size         3.333 SP500 ≈ $22,818 · risk $50 · 1x",
+        "",
+        "📐 Position sizing",
+        "Risk         0.50% of $100,000 = $500 if stopped out",
+        "Position     33.333 SP500 ≈ $228,198 (228% of account)",
+        "Leverage     3x (max 12x) · margin $76,066",
+        "Reward       $1,300 at take-profit",
         "",
         "Place order sends the entry WITH the stop-loss and take-profit attached.",
         "Press a button to check it works.",

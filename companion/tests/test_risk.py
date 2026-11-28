@@ -39,3 +39,13 @@ def test_too_small_refuses():
     with pytest.raises(SizingError):
         size_order(entry=100_000, stop=50_000, balance=1_000, risk_pct=0.5, available=1_000,
                    daily_loss_room=None, max_drawdown_room=None, room_guard=0.5, **BTC)
+
+
+def test_sizing_percentages_and_margin():
+    o = size_order(entry=100_000, stop=99_000, balance=100_000, risk_pct=0.5, available=20_000,
+                   daily_loss_room=None, max_drawdown_room=None, room_guard=0.5, **BTC)
+    # 0.5 BTC = $50,000 notional on a $100k account, $20k available → 3x leverage
+    assert o.risk_pct == pytest.approx(0.5)
+    assert o.position_pct == pytest.approx(50)
+    assert o.leverage == 3 and o.max_leverage == 10
+    assert o.margin == pytest.approx(50_000 / 3)

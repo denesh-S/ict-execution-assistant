@@ -70,7 +70,9 @@ def test_ready_alert_has_buttons_and_place_sends_bracket():
     app, key = make_app()
     feed_until_ready(app, key)
     text, buttons = app.tg.sent[-1]
-    assert "LONG READY" in text and "Size" in text
+    assert "LONG READY" in text and "Position sizing" in text
+    assert "Risk         0.50% of $100,000 = $500" in text        # 0.5% risk on the fake $100k account
+    assert "Leverage" in text and "max 10x" in text and "margin $" in text
     data = buttons[0][1]
     assert data.startswith("place:")
 

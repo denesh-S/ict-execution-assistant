@@ -15,7 +15,11 @@ Sweep Asia L → MSS → FVG 67,380.00–67,450.00
 Entry        67,415.00 (limit order)
 Stop-loss    67,160.00  (-1R)
 Take-profit  68,050.00  (PDH · +2.49R)
-Size    0.392 BTC ≈ $26,427 · risk $500 · 1x
+📐 Position sizing
+Risk         0.50% of $100,000 = $500 if stopped out
+Position     0.392 BTC ≈ $26,427 (26% of account)
+Leverage     1x (max 10x) · margin $26,427
+Reward       $1,245 at take-profit
 
 [ ✅ Place order ]  [ ❌ Skip ]
 ```
