@@ -188,6 +188,7 @@ class MarketData:
             reader = asyncio.create_task(self._reader(ws, noop))
             try:
                 for provider, coin in subs:
+                  try:
                     f = cache_dir / f"{provider}_{coin.replace(':', '-')}_{interval}.json"
                     have: dict[int, Candle] = {}
                     if f.exists():
@@ -209,6 +210,9 @@ class MarketData:
                     f.write_text(json.dumps([[c.t, c.o, c.h, c.l, c.c] for c in sorted(have.values(), key=lambda c: c.t)]))
                     out[(provider, coin)] = sorted((c for c in have.values() if c.t >= start), key=lambda c: c.t)
                     log.info("%s/%s: %d candles (cache %s)", provider, coin, len(out[(provider, coin)]), f.name)
+                  except (RuntimeError, asyncio.TimeoutError, KeyError, ValueError) as e:
+                    log.warning("%s/%s: no history (%s), skipped", provider, coin, e)
+                    out[(provider, coin)] = []
             finally:
                 reader.cancel()
         return out
