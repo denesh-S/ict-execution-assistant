@@ -42,6 +42,8 @@ Tap **Place order** to send a limit order with the stop-loss and take-profit att
 
 ## Setup
 
+**Full step-by-step guide for Windows: [SETUP.md](SETUP.md).** Quick version:
+
 ```bash
 cd companion
 pip install -r requirements.txt
