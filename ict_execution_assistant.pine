@@ -102,7 +102,6 @@ showPlan  = input.bool(true,    "Draw entry / stop / target lines", group=grpP)
 keepOld   = input.bool(false,   "Keep old trade plans on the chart", group=grpP)
 cSL       = input.color(#ef5350, "Stop line",   group=grpP)
 cTP       = input.color(#26a69a, "Target line", group=grpP)
-cEN       = input.color(#d1d4dc, "Entry line",  group=grpP)
 
 cBull     = input.color(#26a69a, "Bullish", group=grpX)
 cBear     = input.color(#ef5350, "Bearish", group=grpX)
