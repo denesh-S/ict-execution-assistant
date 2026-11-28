@@ -303,7 +303,12 @@ class App:
             return
         res = bt.run(candles, settings)
         print()
-        print(f"Rules: {overrides or 'from .env'}")
+        import dataclasses
+        from .engine import Settings
+        default = Settings()
+        custom = {f.name: getattr(settings, f.name) for f in dataclasses.fields(Settings)
+                  if getattr(settings, f.name) != getattr(default, f.name)}
+        print(f"Rules: {'default' if not custom else ', '.join(f'{k}={v}' for k, v in custom.items())}")
         print()
         print(bt.report(res, self.cfg.risk_pct, show_trades))
         if csv_path:

@@ -155,6 +155,8 @@ SWING_STRENGTH=3
 - **ACCOUNT_SIZE:** the account size the alerts use to calculate position size, until a trade key is set.
 - **NOTIFY_STEPS=true:** also message on each sweep and MSS. Set it to `false` for "setup ready" alerts only.
 
+Below these, `.env` has a **Strategy rules** section (`STOP_MODE`, `BIAS`, `SWEEP_LEVELS`, the killzone times, and so on). Each one is explained in `.env.example`. Leave them at their defaults until a backtest shows a change is worth it (see **Step 12**).
+
 Press **Ctrl + S** to save, then close Notepad.
 
 ---
@@ -237,6 +239,22 @@ The bot only works while your PC is on and the window is open. Options:
   pause
   ```
 - **24/7:** run it on a small cloud server (VPS). The same steps work on Linux.
+
+---
+
+## Step 12: Backtest and change the strategy rules
+
+```powershell
+python -m ictea backtest --symbols BTC,ETH,SOL,NAS100 --compare
+```
+
+This compares rule variations over the last 60 days. To change a rule for good:
+
+1. Test it: `python -m ictea backtest --set stop_mode=fvg`.
+2. If it holds up over **100+ trades and several markets**, open `.env` (or `.env.indices`) and change the matching line, e.g. `STOP_MODE=fvg`.
+3. Restart the bot. The live alerts, `scan` and `backtest` all use the rules in `.env`.
+
+The first line of every backtest report shows the rules that differ from the defaults, e.g. `Rules: stop_mode=fvg`. A typo such as `STOP_MODE=wick` stops the bot with a message listing the valid values.
 
 ---
 

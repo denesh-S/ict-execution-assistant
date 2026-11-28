@@ -62,6 +62,51 @@ class Config:
         return bool(self.discord_token and self.discord_channel)
 
 
+# .env name → Settings field. Every engine setting can be set in .env; names not listed
+# here use the field name in upper case (e.g. STOP_MODE → stop_mode).
+ENV_ALIASES = {"DISPLACEMENT": "disp_mult", "SWING_STRENGTH": "piv_len", "KZ_LONDON": "kz_london",
+               "KZ_NY_AM": "kz_ny_am", "KZ_NY_PM": "kz_ny_pm", "ASIA_SESSION": "asia",
+               "LONDON_SESSION": "london"}
+CHOICES = {"entry_mode": ("ce", "edge"), "stop_mode": ("sweep", "fvg"),
+           "bias": ("none", "trend", "pd", "trend+pd"), "sweep_levels": ("all", "htf")}
+
+
+def engine_settings() -> Settings:
+    """Build engine Settings from environment variables, validating every value."""
+    import dataclasses
+    by_env = {f.name.upper(): f.name for f in dataclasses.fields(Settings)}
+    by_env.update(ENV_ALIASES)
+    base = Settings()
+    values = {}
+    for env_name, field_name in by_env.items():
+        raw = os.environ.get(env_name)
+        if raw is None or raw.strip() == "":
+            continue
+        raw = raw.strip()
+        default = getattr(base, field_name)
+        try:
+            if isinstance(default, bool):
+                if raw.lower() not in ("1", "0", "true", "false", "yes", "no", "on", "off"):
+                    raise ValueError
+                val = raw.lower() in ("1", "true", "yes", "on")
+            elif isinstance(default, int):
+                val = int(raw)
+            elif isinstance(default, float):
+                val = float(raw)
+            else:
+                val = raw.lower() if field_name in CHOICES else raw
+        except ValueError:
+            raise SystemExit(f"Bad value in .env: {env_name}={raw} (expected {type(default).__name__})")
+        if field_name in CHOICES and val not in CHOICES[field_name]:
+            raise SystemExit(f"Bad value in .env: {env_name}={raw}. Use one of: {', '.join(CHOICES[field_name])}")
+        if field_name in ("asia", "london", "kz_london", "kz_ny_am", "kz_ny_pm"):
+            import re
+            if not re.fullmatch(r"\d{4}-\d{4}", val):
+                raise SystemExit(f"Bad value in .env: {env_name}={raw}. Use HHMM-HHMM, e.g. 0700-1000")
+        values[field_name] = val
+    return dataclasses.replace(base, **values)
+
+
 def load(env_file: str | None = None) -> Config:
     load_dotenv(Path(env_file) if env_file else Path.cwd() / ".env")
     e = os.environ.get
@@ -82,13 +127,5 @@ def load(env_file: str | None = None) -> Config:
         discord_owner=e("DISCORD_OWNER_ID", ""),
         label=e("BOT_LABEL", ""),
         notify_steps=_b("NOTIFY_STEPS", True),
-        engine=Settings(
-            kz_only=_b("KZ_ONLY", True),
-            entry_mode=e("ENTRY_MODE", "ce"),
-            min_rr=_f("MIN_RR", 2.0),
-            max_rr=_f("MAX_RR", 5.0),
-            fallback_rr=_f("FALLBACK_RR", 2.0),
-            disp_mult=_f("DISPLACEMENT", 1.5),
-            piv_len=int(e("SWING_STRENGTH", "3")),
-        ),
+        engine=engine_settings(),
     )
