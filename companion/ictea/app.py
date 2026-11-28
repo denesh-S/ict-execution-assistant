@@ -112,21 +112,29 @@ class App:
                     log.warning("%s edit failed: %s", n.name, e)
 
     # ───────────── sizing ─────────────
-    async def size(self, plan: Plan) -> SizedOrder:
+    async def _account(self) -> dict | None:
+        """Live account numbers, or None in alerts-only mode."""
+        return await self.trade.account(self.account_id) if self.trade else None
+
+    async def size(self, plan: Plan, risk_pct: float | None = None) -> SizedOrder:
+        rp = self.cfg.risk_pct if risk_pct is None else risk_pct
+        return self._size_with(plan, rp, await self._account())
+
+    def _size_with(self, plan: Plan, risk_pct: float, acct: dict | None) -> SizedOrder:
         m = self.market_of[plan.symbol]
-        common = dict(entry=plan.entry, stop=plan.stop, risk_pct=self.cfg.risk_pct, room_guard=self.cfg.room_guard,
+        common = dict(entry=plan.entry, stop=plan.stop, risk_pct=risk_pct, room_guard=self.cfg.room_guard,
                       size_step=m["size_step"], min_size=m["min_size"], min_notional=m["min_notional"],
                       max_leverage=m["max_leverage"])
-        if not self.trade:
+        if acct is None:
             return size_order(balance=self.cfg.account_size, available=self.cfg.account_size, daily_loss_room=None,
                               max_drawdown_room=None, **common)
-        acct = await self.trade.account(self.account_id)
         risk = acct.get("risk") or {}
         return size_order(balance=acct["balance"], available=risk.get("available_balance"),
                           daily_loss_room=risk.get("daily_loss_room"),
                           max_drawdown_room=risk.get("max_drawdown_room"), **common)
 
-    def plan_text(self, plan: Plan, sized: SizedOrder | None, err: str | None) -> str:
+    def plan_text(self, plan: Plan, sized: SizedOrder | None, err: str | None,
+                  options: list | None = None) -> str:
         icon = "🟢" if plan.direction == 1 else "🔴"
         tag = f"[{self.cfg.label}] " if self.cfg.label else ""
         lines = [
@@ -148,6 +156,11 @@ class App:
                 f"Reward       ${sized.risk_usd * plan.rr:,.0f} at take-profit",
             ]
             lines += [f"⚠ {n}" for n in sized.notes]
+        if options:
+            lines += ["", "🎚 Risk buttons"]
+            for r, o in options:
+                lines.append(f"{r:g}%  →  {o.size:g} {plan.symbol} ≈ ${o.notional:,.0f} · {o.leverage}x · "
+                             f"risk ${o.risk_usd:,.0f} · reward ${o.risk_usd * plan.rr:,.0f}")
         if err:
             lines.append(f"⛔ {err}")
         if self.trade and self.trade.is_sandbox:
@@ -161,15 +174,22 @@ class App:
             if self.cfg.notify_steps:
                 await self.notify(("💧 " if ev.kind == "sweep" else "⚡ ") + ev.message)
         elif ev.kind == "ready":
-            sized, err = None, None
+            sized, err, options = None, None, []
             try:
-                sized = await self.size(p)
+                acct = await self._account()
+                sized = self._size_with(p, self.cfg.risk_pct, acct)
+                for r in self.cfg.risk_options:
+                    try:
+                        options.append((r, self._size_with(p, r, acct)))
+                    except SizingError:
+                        pass                    # e.g. below the market minimum at this risk
             except (SizingError, MffpError) as e:
                 err = str(e)
             buttons = None
-            if self.trade and self.notifiers and sized:
-                buttons = [("✅ Place order", f"place:{p.setup_id}"), ("❌ Skip", f"skip:{p.setup_id}")]
-            msg = await self.notify(self.plan_text(p, sized, err), buttons)
+            if self.trade and self.notifiers and options:
+                buttons = [(f"✅ {r:g}%", f"place:{p.setup_id}:{r:g}") for r, _ in options]
+                buttons.append(("❌ Skip", f"skip:{p.setup_id}"))
+            msg = await self.notify(self.plan_text(p, sized, err, options), buttons)
             self.pending[p.setup_id] = {"key": key, "msgs": msg}
         elif ev.kind == "filled":
             await self.notify(f"🎯 {ev.message}")
@@ -194,10 +214,11 @@ class App:
 
     # ───────────── button presses ─────────────
     async def on_press(self, data: str, message_id: int, source=None) -> None:
-        action, _, setup_id = data.partition(":")
+        action, _, rest = data.partition(":")
         if action in ("testplace", "testskip"):
-            await self._on_test_press(action, message_id, source)
+            await self._on_test_press(action, message_id, source, rest)
             return
+        setup_id, _, risk_txt = rest.partition(":")
         pend = self.pending.get(setup_id)
         msgs = pend["msgs"] if pend else ({source.name: message_id} if source else {})
 
@@ -226,7 +247,11 @@ class App:
         m = self.market_of[plan.symbol]
         self._placing.add(setup_id)
         try:
-            sized = await self.size(plan)       # fresh account numbers at click time
+            risk = float(risk_txt) if risk_txt else self.cfg.risk_pct
+            allowed = set(self.cfg.risk_options) | {self.cfg.risk_pct}
+            if not any(abs(risk - a) < 1e-9 for a in allowed):
+                raise SizingError(f"Risk {risk:g}% is not one of the allowed options")
+            sized = await self.size(plan, risk)  # fresh account numbers at click time
             tick = m.get("tick_size", 1e-8)
             order = await self.trade.place_limit_bracket(
                 account_id=self.account_id, market_id=m["market_id"], side=plan.side, size=sized.size,
@@ -241,7 +266,7 @@ class App:
             self._placing.discard(setup_id)
         oid = order_id_of(order) or "?"
         self.orders[setup_id] = oid
-        await reply(f"{self.plan_text(plan, sized, None)}\n\n✅ Limit order placed ({oid}) "
+        await reply(f"{self.plan_text(plan, sized, None)}\n\n✅ Limit order placed at {risk:g}% risk ({oid}) "
                     f"with stop-loss {fmt(plan.stop)} and take-profit {fmt(plan.target)} attached.")
 
     # ───────────── run ─────────────
@@ -351,11 +376,16 @@ class App:
         "Leverage     3x (max 12x) · margin $76,066",
         "Reward       $1,300 at take-profit",
         "",
-        "Place order sends the entry WITH the stop-loss and take-profit attached.",
+        "🎚 Risk buttons",
+        "0.25%  →  16.666 SP500 ≈ $114,095 · 2x · risk $250 · reward $650",
+        "0.5%  →  33.333 SP500 ≈ $228,198 · 3x · risk $500 · reward $1,300",
+        "1%  →  66.666 SP500 ≈ $456,396 · 5x · risk $1,000 · reward $2,600",
+        "",
+        "Each risk button sends the entry WITH the stop-loss and take-profit attached.",
         "Press a button to check it works.",
     ])
 
-    async def _on_test_press(self, action: str, message_id: int, source) -> None:
+    async def _on_test_press(self, action: str, message_id: int, source, risk_txt: str = "") -> None:
         self._test_done.set()
         who = source.name if source else "?"
         if action == "testskip":
@@ -365,7 +395,8 @@ class App:
                     + ("SANDBOX" if self.trade and self.trade.is_sandbox else "LIVE") + " account")
             if not self.trade:
                 mode = "but MFFP_TRADE_KEY is empty, so real alerts show no buttons yet"
-            text = f"🧪 TEST: ✅ Place order button works ({who}). No order was sent. Note: {mode}."
+            text = (f"🧪 TEST: ✅ {risk_txt}% risk button works ({who}). No order was sent. "
+                    f"Note: {mode}.")
         await source.edit(message_id, text)
         print(text, flush=True)
 
@@ -376,7 +407,8 @@ class App:
         tasks = [asyncio.create_task(n.run(self.on_press)) for n in self.notifiers]
         try:
             msgs = await self.notify(self.TEST_TEXT.format(label=self.cfg.label or "ICT-EA"),
-                                     [("✅ Place order", "testplace:x"), ("❌ Skip", "testskip:x")])
+                                     [(f"✅ {r:g}%", f"testplace:{r:g}") for r in self.cfg.risk_options]
+                                     + [("❌ Skip", "testskip:x")])
             if not msgs:
                 raise SystemExit("The test alert could not be sent. Check the warnings above.")
             print(f"Test alert sent to: {', '.join(msgs)}. Press a button within {wait}s "

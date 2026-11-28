@@ -38,6 +38,7 @@ class Config:
     interval: str = "5m"
     history: int = 2500
     risk_pct: float = 0.5
+    risk_options: list = field(default_factory=lambda: [0.25, 0.5, 1.0])   # one button per value
     room_guard: float = 0.5
     account_size: float = 100_000
     telegram_token: str = ""
@@ -117,6 +118,17 @@ def engine_settings() -> Settings:
     return dataclasses.replace(base, **values)
 
 
+def parse_risk_options(spec: str) -> list:
+    """'0.25, 0.5, 1' -> [0.25, 0.5, 1.0] (1 to 4 values, each between 0 and 5%)."""
+    try:
+        vals = [float(x) for x in spec.split(",") if x.strip()]
+    except ValueError:
+        raise SystemExit(f"Bad RISK_OPTIONS '{spec}'. Use numbers like 0.25,0.5,1")
+    if not 1 <= len(vals) <= 4 or any(not 0 < v <= 5 for v in vals):
+        raise SystemExit(f"Bad RISK_OPTIONS '{spec}'. Give 1 to 4 values between 0 and 5 (percent)")
+    return vals
+
+
 def parse_venues(spec: str) -> dict:
     """'SP500=ostium, NAS100=composite' -> {'SP500': 'ostium', 'NAS100': 'composite'}"""
     out = {}
@@ -140,6 +152,7 @@ def load(env_file: str | None = None) -> Config:
         interval=e("INTERVAL", "5m"),
         history=int(e("HISTORY_CANDLES", "2500")),
         risk_pct=_f("RISK_PCT", 0.5),
+        risk_options=parse_risk_options(e("RISK_OPTIONS", "0.25,0.5,1")),
         room_guard=_f("LOSS_ROOM_GUARD", 0.5),
         account_size=_f("ACCOUNT_SIZE", 100_000),
         telegram_token=e("TELEGRAM_BOT_TOKEN", ""),

@@ -40,3 +40,11 @@ def test_bad_values_are_rejected_with_a_clear_message(monkeypatch, key, val):
     with pytest.raises(SystemExit) as e:
         config.engine_settings()
     assert key in str(e.value)
+
+
+
+def test_risk_options_parse_and_validate():
+    assert config.parse_risk_options("0.25, 0.5,1") == [0.25, 0.5, 1.0]
+    for bad in ("", "a,b", "0.5,0.5,1,2,3", "0", "10"):
+        with pytest.raises(SystemExit):
+            config.parse_risk_options(bad)

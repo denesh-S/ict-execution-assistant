@@ -1,3 +1,4 @@
+import pytest
 import asyncio
 
 from ictea.app import App
@@ -73,8 +74,10 @@ def test_ready_alert_has_buttons_and_place_sends_bracket():
     assert "LONG READY" in text and "Position sizing" in text
     assert "Risk         0.50% of $100,000 = $500" in text        # 0.5% risk on the fake $100k account
     assert "Leverage" in text and "max 10x" in text and "margin $" in text
-    data = buttons[0][1]
-    assert data.startswith("place:")
+    assert [b[0] for b in buttons] == ["✅ 0.25%", "✅ 0.5%", "✅ 1%", "❌ Skip"]
+    assert "Risk buttons" in text and "1%  →" in text
+    data = buttons[1][1]                      # the 0.5% button
+    assert data.startswith("place:") and data.endswith(":0.5")
 
     asyncio.run(app.on_press(data, 1, app.tg))
     o = app.trade.placed[0]
@@ -185,3 +188,25 @@ def test_test_buttons_never_place_orders():
     assert app.trade.placed == []
     assert "No order was sent" in app.discord.edits[-1][1]
     assert "Skip button works" in app.tg.edits[-1][1]
+
+
+
+def test_risk_button_sets_the_size():
+    sizes = {}
+    for idx, risk in ((0, 0.25), (2, 1.0)):
+        app, key = make_app()
+        feed_until_ready(app, key)
+        data = app.tg.sent[-1][1][idx][1]
+        asyncio.run(app.on_press(data, 1, app.tg))
+        sizes[risk] = app.trade.placed[0]["size"]
+        assert f"at {risk:g}% risk" in app.tg.edits[-1][1]
+    assert sizes[1.0] == pytest.approx(4 * sizes[0.25], rel=0.01)
+
+
+def test_forged_risk_value_is_refused():
+    app, key = make_app()
+    feed_until_ready(app, key)
+    setup_id = app.tg.sent[-1][1][0][1].split(":")[1]
+    asyncio.run(app.on_press(f"place:{setup_id}:5", 1, app.tg))   # 5% isn't an offered option
+    assert app.trade.placed == []
+    assert "not one of the allowed options" in app.tg.edits[-1][1]
