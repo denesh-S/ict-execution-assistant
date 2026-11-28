@@ -8,10 +8,12 @@ from typing import Awaitable, Callable
 import httpx
 
 log = logging.getLogger("ictea.telegram")
-OnPress = Callable[[str, int], Awaitable[None]]   # (callback_data, message_id)
+OnPress = Callable[[str, int, object], Awaitable[None]]   # (callback_data, message_id, notifier)
 
 
 class Telegram:
+    name = "telegram"
+
     def __init__(self, token: str, chat_id: str):
         self.chat_id = str(chat_id)
         self._http = httpx.AsyncClient(base_url=f"https://api.telegram.org/bot{token}/", timeout=40)
@@ -36,7 +38,7 @@ class Telegram:
         except RuntimeError as e:
             log.debug("edit failed: %s", e)
 
-    async def poll(self, on_press: OnPress) -> None:
+    async def run(self, on_press: OnPress) -> None:
         while True:
             try:
                 updates = await self._call("getUpdates", offset=self._offset, timeout=30,
@@ -57,7 +59,7 @@ class Telegram:
                     await self._call("answerCallbackQuery", callback_query_id=cq["id"])
                 except RuntimeError:
                     pass
-                await on_press(cq.get("data", ""), msg.get("message_id"))
+                await on_press(cq.get("data", ""), msg.get("message_id"), self)
 
     async def close(self) -> None:
         await self._http.aclose()

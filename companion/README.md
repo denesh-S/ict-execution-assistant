@@ -1,12 +1,12 @@
 # ICT-EA Companion
 
-The chart indicator shows you the setup. The companion **watches for you**, sends an alert to Telegram, and places the bracket order with one tap.
+The chart indicator shows you the setup. The companion **watches for you**, sends an alert to **Telegram and/or Discord**, and places the bracket order with one tap.
 
 It's built on the **MyFundedPerps market-data WebSocket** and the **REST API**.
 
 ## Why
 
-MFFP's Pine engine accepts `alert()` but never sends anything, so you have to sit and watch the chart. The companion runs the same Sweep → MSS → FVG logic on live candles and messages you when a setup is ready:
+MFFP's Pine engine accepts `alert()` but never sends anything, so you have to sit and watch the chart. The companion runs the same Sweep → MSS → FVG logic on live candles and messages you on Telegram and/or Discord when a setup is ready:
 
 ```
 🟢 BTC LONG READY · NY AM
@@ -51,6 +51,25 @@ cp .env.example .env        # then fill in your keys
 - **`MFFP_DATA_KEY`**: a **live** key with Read Only access. MFFP refuses sandbox keys on the market-data stream.
 - **`MFFP_TRADE_KEY`**: an `fp_test_` key to trade in the **sandbox**, or an `fp_live_` key with Read And Trade. Leave it empty for alerts only.
 - **Telegram**: create a bot with @BotFather, send it any message, then put the bot token and your chat id in `.env`.
+- **Discord**: see below. You can run Telegram, Discord or both. When you press **Place order** in one app, the alert updates in both.
+
+### Discord bot setup (about 10 minutes)
+
+1. **Create the bot**
+   - Go to https://discord.com/developers/applications, click **New Application** and name it (for example *ICT-EA*).
+   - Open the **Bot** tab and click **Reset Token**. Copy the token into `DISCORD_BOT_TOKEN`, and keep it secret.
+   - Leave all the "Privileged Gateway Intents" off. The bot doesn't need them.
+2. **Invite it to your server**
+   - Open **OAuth2 → URL Generator** and tick the scope **`bot`**.
+   - Tick these bot permissions: **View Channels**, **Send Messages**, **Read Message History**.
+   - Open the generated URL, pick your server and click **Authorize**.
+3. **Get the IDs**
+   - In Discord, go to **User Settings → Advanced** and turn on **Developer Mode**.
+   - Right-click the alerts channel, choose **Copy Channel ID** and paste it into `DISCORD_CHANNEL_ID`.
+   - Right-click your own name, choose **Copy User ID** and paste it into `DISCORD_OWNER_ID`.
+4. Run `python -m ictea run`. A *"companion started"* message should appear in the channel.
+
+**Sharing alerts with a community:** anyone in the channel can see the setups, but only `DISCORD_OWNER_ID` can press **Place order**. Everyone else gets a private "only the account owner…" notice. If no owner is set, the buttons are disabled for everyone.
 
 ## Commands
 
@@ -69,7 +88,7 @@ pip install pytest
 python -m pytest
 ```
 
-The tests cover the setup engine (a full long setup, entry modes, target selection, killzone filter, invalidation), sizing (loss-room cap, margin cap, minimums), and the app (bracket order body, no double-placing, auto-cancel, stale buttons).
+The tests cover the setup engine (a full long setup, entry modes, target selection, killzone filter, invalidation), sizing (loss-room cap, margin cap, minimums), and the app (bracket order body, no double-placing across Telegram and Discord, auto-cancel, stale buttons, and Discord's owner-only buttons).
 
 ## Notes
 

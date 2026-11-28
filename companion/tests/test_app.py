@@ -29,6 +29,8 @@ class FakeRest:
 
 
 class FakeTg:
+    name = "telegram"
+
     def __init__(self):
         self.sent, self.edits = [], []
 
@@ -43,6 +45,9 @@ class FakeTg:
 def make_app():
     app = App(Config(trade_key="", telegram_token="", telegram_chat=""))
     app.trade, app.tg = FakeRest(), FakeTg()
+    app.discord = FakeTg()
+    app.discord.name = "discord"
+    app.notifiers = [app.tg, app.discord]
     app.account_id = "acc_1"
     key = ("binance", "BTCUSDT")
     app.engines[key] = Engine("BTC")
@@ -69,7 +74,7 @@ def test_ready_alert_has_buttons_and_place_sends_bracket():
     data = buttons[0][1]
     assert data.startswith("place:")
 
-    asyncio.run(app.on_press(data, 99))
+    asyncio.run(app.on_press(data, 1, app.tg))
     o = app.trade.placed[0]
     plan = app.engines[key].plan
     assert o["side"] == "buy" and o["market_id"] == "binance|BTCUSDT"
@@ -79,7 +84,7 @@ def test_ready_alert_has_buttons_and_place_sends_bracket():
     assert "Limit order placed" in app.tg.edits[-1][1]
 
     # pressing again must not double-place
-    asyncio.run(app.on_press(data, 99))
+    asyncio.run(app.on_press(data, 1, app.tg))
     assert len(app.trade.placed) == 1
 
 
@@ -87,7 +92,7 @@ def test_invalid_setup_cancels_resting_order():
     app, key = make_app()
     feed_until_ready(app, key)
     data = app.tg.sent[-1][1][0][1]
-    asyncio.run(app.on_press(data, 99))
+    asyncio.run(app.on_press(data, 1, app.tg))
     plan = app.engines[key].plan
     asyncio.run(app.on_event(key, Event("invalid", "BTC: setup off: test", plan)))
     assert app.trade.cancelled == ["ord_1"]
@@ -97,7 +102,74 @@ def test_skip_and_stale_press():
     app, key = make_app()
     feed_until_ready(app, key)
     data = app.tg.sent[-1][1][0][1]
-    asyncio.run(app.on_press(data.replace("place", "skip"), 5))
-    asyncio.run(app.on_press(data, 5))
+    asyncio.run(app.on_press(data.replace("place", "skip"), 1, app.tg))
+    asyncio.run(app.on_press(data, 1, app.tg))
     assert app.trade.placed == []
     assert "no longer active" in app.tg.edits[-1][1]
+
+
+def test_alert_goes_to_both_apps_and_order_updates_both():
+    app, key = make_app()
+    feed_until_ready(app, key)
+    assert "LONG READY" in app.tg.sent[-1][0] and "LONG READY" in app.discord.sent[-1][0]
+    data = app.discord.sent[-1][1][0][1]
+    asyncio.run(app.on_press(data, 1, app.discord))      # press on Discord
+    assert len(app.trade.placed) == 1
+    assert "Limit order placed" in app.tg.edits[-1][1]
+    assert "Limit order placed" in app.discord.edits[-1][1]
+    asyncio.run(app.on_press(data, 1, app.tg))           # pressing on Telegram after must not re-place
+    assert len(app.trade.placed) == 1
+
+
+class FakeUser:
+    def __init__(self, uid):
+        self.id = uid
+
+
+class FakeResponse:
+    def __init__(self):
+        self.ephemeral, self.deferred = [], False
+
+    async def send_message(self, text, ephemeral=False):
+        self.ephemeral.append(text)
+
+    async def defer(self):
+        self.deferred = True
+
+
+class FakeInteraction:
+    def __init__(self, uid):
+        self.user = FakeUser(uid)
+        self.response = FakeResponse()
+        self.message = type("M", (), {"id": 7})()
+
+
+def test_discord_only_owner_can_press():
+    from ictea.discord_bot import DiscordNotifier
+    n = DiscordNotifier("token", 123, owner_id=42)
+    pressed = []
+
+    async def on_press(data, mid, src):
+        pressed.append((data, mid))
+    n._on_press = on_press
+
+    stranger = FakeInteraction(99)
+    asyncio.run(n.handle_press(stranger, "place:BTC-1"))
+    assert pressed == [] and "Only the account owner" in stranger.response.ephemeral[0]
+
+    owner = FakeInteraction(42)
+    asyncio.run(n.handle_press(owner, "place:BTC-1"))
+    assert pressed == [("place:BTC-1", 7)] and owner.response.deferred
+
+
+def test_discord_buttons_disabled_without_owner():
+    from ictea.discord_bot import DiscordNotifier
+    n = DiscordNotifier("token", 123, owner_id=None)
+    pressed = []
+
+    async def on_press(*a):
+        pressed.append(a)
+    n._on_press = on_press
+    who = FakeInteraction(42)
+    asyncio.run(n.handle_press(who, "place:BTC-1"))
+    assert pressed == [] and "DISCORD_OWNER_ID" in who.response.ephemeral[0]

@@ -30,12 +30,18 @@ class App:
         self.cfg = cfg
         self.public = MffpRest(None)
         self.trade = MffpRest(cfg.trade_key) if cfg.can_trade else None
-        self.tg = Telegram(cfg.telegram_token, cfg.telegram_chat) if cfg.has_telegram else None
+        self.notifiers: list = []
+        if cfg.has_telegram:
+            self.notifiers.append(Telegram(cfg.telegram_token, cfg.telegram_chat))
+        if cfg.has_discord:
+            from .discord_bot import DiscordNotifier      # optional dependency
+            self.notifiers.append(DiscordNotifier(cfg.discord_token, cfg.discord_channel, cfg.discord_owner))
         self.markets: dict[str, dict] = {}
         self.engines: dict[tuple[str, str], Engine] = {}
         self.market_of: dict[str, dict] = {}      # display symbol -> market
-        self.pending: dict[str, dict] = {}        # setup_id -> {"key", "msg"}
+        self.pending: dict[str, dict] = {}        # setup_id -> {"key", "msgs": {notifier name: message id}}
         self.orders: dict[str, str] = {}          # setup_id -> order_id
+        self._placing: set[str] = set()
         self.account_id = cfg.account_id
 
     # ───────────── setup ─────────────
@@ -60,14 +66,26 @@ class App:
         return subs
 
     # ───────────── notifications ─────────────
-    async def notify(self, text: str, buttons=None) -> int | None:
+    async def notify(self, text: str, buttons=None) -> dict[str, int]:
+        """Send to the console and every notifier. Returns {notifier name: message id}."""
         print(f"\n{text}\n", flush=True)
-        if self.tg:
+        msgs = {}
+        for n in self.notifiers:
             try:
-                return await self.tg.send(text, buttons)
-            except Exception as e:          # never let Telegram break the stream
-                log.warning("Telegram send failed: %s", e)
-        return None
+                mid = await n.send(text, buttons)
+                if mid is not None:
+                    msgs[n.name] = mid
+            except Exception as e:          # never let a chat app break the stream
+                log.warning("%s send failed: %s", n.name, e)
+        return msgs
+
+    async def edit_all(self, msgs: dict[str, int], text: str) -> None:
+        for n in self.notifiers:
+            if n.name in msgs:
+                try:
+                    await n.edit(msgs[n.name], text)
+                except Exception as e:
+                    log.warning("%s edit failed: %s", n.name, e)
 
     # ───────────── sizing ─────────────
     async def size(self, plan: Plan) -> SizedOrder:
@@ -117,10 +135,10 @@ class App:
             except (SizingError, MffpError) as e:
                 err = str(e)
             buttons = None
-            if self.trade and self.tg and sized:
+            if self.trade and self.notifiers and sized:
                 buttons = [("✅ Place order", f"place:{p.setup_id}"), ("❌ Skip", f"skip:{p.setup_id}")]
             msg = await self.notify(self.plan_text(p, sized, err), buttons)
-            self.pending[p.setup_id] = {"key": key, "msg": msg}
+            self.pending[p.setup_id] = {"key": key, "msgs": msg}
         elif ev.kind == "filled":
             await self.notify(f"🎯 {ev.message}")
         elif ev.kind == "invalid":
@@ -134,8 +152,8 @@ class App:
                     await self.notify(f"⚠ {ev.message}\nCould not cancel order {oid}: {e}")
             else:
                 await self.notify(f"⌛ {ev.message}")
-                if pend and pend.get("msg") and self.tg:
-                    await self.tg.edit(pend["msg"], f"{self.plan_text(p, None, None)}\n\n⌛ Expired: {ev.message}")
+                if pend:
+                    await self.edit_all(pend["msgs"], f"{self.plan_text(p, None, None)}\n\n⌛ Expired: {ev.message}")
         elif ev.kind in ("target", "stop", "ended"):
             if p:
                 self.pending.pop(p.setup_id, None)
@@ -143,25 +161,35 @@ class App:
             await self.notify(("✅ " if ev.kind == "target" else "❌ " if ev.kind == "stop" else "⏹ ") + ev.message)
 
     # ───────────── button presses ─────────────
-    async def on_press(self, data: str, message_id: int) -> None:
+    async def on_press(self, data: str, message_id: int, source=None) -> None:
         action, _, setup_id = data.partition(":")
         pend = self.pending.get(setup_id)
+        msgs = pend["msgs"] if pend else ({source.name: message_id} if source else {})
+
+        async def reply(text: str) -> None:
+            if msgs:
+                await self.edit_all(msgs, text)
+            elif source:
+                await source.edit(message_id, text)
+
         if action == "skip":
             self.pending.pop(setup_id, None)
-            await self.tg.edit(message_id, "❌ Skipped")
+            await reply("❌ Skipped")
             return
         if action != "place" or not pend:
-            await self.tg.edit(message_id, "This setup is no longer active.")
+            if source:
+                await source.edit(message_id, "This setup is no longer active.")
             return
+        if setup_id in self.orders or setup_id in self._placing:
+            return                              # already placed (e.g. pressed on both apps)
         eng = self.engines[pend["key"]]
         plan = eng.plan
         if eng.st != READY or not plan or plan.setup_id != setup_id:
-            await self.tg.edit(message_id, "⌛ Setup no longer valid; no order placed.")
             self.pending.pop(setup_id, None)
-            return
-        if setup_id in self.orders:
+            await reply("⌛ Setup no longer valid; no order placed.")
             return
         m = self.market_of[plan.symbol]
+        self._placing.add(setup_id)
         try:
             sized = await self.size(plan)       # fresh account numbers at click time
             tick = m.get("tick_size", 1e-8)
@@ -172,12 +200,14 @@ class App:
                 client_order_id=f"ictea-{plan.symbol}-{int(time.time())}",
             )
         except (SizingError, MffpError) as e:
-            await self.tg.edit(message_id, f"{self.plan_text(plan, None, str(e))}\n\n⛔ Order NOT placed.")
+            await reply(f"{self.plan_text(plan, None, str(e))}\n\n⛔ Order NOT placed.")
             return
+        finally:
+            self._placing.discard(setup_id)
         oid = order_id_of(order) or "?"
         self.orders[setup_id] = oid
-        await self.tg.edit(message_id, f"{self.plan_text(plan, sized, None)}\n\n✅ Limit order placed ({oid}) "
-                                       f"with stop and target attached.")
+        await reply(f"{self.plan_text(plan, sized, None)}\n\n✅ Limit order placed ({oid}) "
+                    f"with stop and target attached.")
 
     # ───────────── run ─────────────
     async def run(self) -> None:
@@ -198,11 +228,12 @@ class App:
             for ev in eng.update(c):
                 await self.on_event(key, ev)
 
-        mode = "alerts + one-tap orders" if (self.trade and self.tg) else "alerts only"
-        await self.notify(f"ICT-EA companion started · {', '.join(self.cfg.symbols)} · {self.cfg.interval} · {mode}")
-        tasks = [asyncio.create_task(md.run(subs, self.cfg.interval, self.cfg.history, on_history, on_candle))]
-        if self.tg:
-            tasks.append(asyncio.create_task(self.tg.poll(self.on_press)))
+        mode = "alerts + one-tap orders" if (self.trade and self.notifiers) else "alerts only"
+        apps = ", ".join(n.name for n in self.notifiers) or "console only"
+        tasks = [asyncio.create_task(n.run(self.on_press)) for n in self.notifiers]
+        await self.notify(f"ICT-EA companion started · {', '.join(self.cfg.symbols)} · {self.cfg.interval} · "
+                          f"{mode} · {apps}")
+        tasks.append(asyncio.create_task(md.run(subs, self.cfg.interval, self.cfg.history, on_history, on_candle)))
         try:
             await asyncio.gather(*tasks)
         finally:
@@ -245,5 +276,8 @@ class App:
         await self.public.close()
         if self.trade:
             await self.trade.close()
-        if self.tg:
-            await self.tg.close()
+        for n in self.notifiers:
+            try:
+                await n.close()
+            except Exception:
+                pass

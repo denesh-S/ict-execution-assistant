@@ -42,6 +42,9 @@ class Config:
     account_size: float = 100_000
     telegram_token: str = ""
     telegram_chat: str = ""
+    discord_token: str = ""
+    discord_channel: str = ""
+    discord_owner: str = ""
     notify_steps: bool = True
     engine: Settings = field(default_factory=Settings)
 
@@ -52,6 +55,10 @@ class Config:
     @property
     def has_telegram(self) -> bool:
         return bool(self.telegram_token and self.telegram_chat)
+
+    @property
+    def has_discord(self) -> bool:
+        return bool(self.discord_token and self.discord_channel)
 
 
 def load(env_file: str | None = None) -> Config:
@@ -69,6 +76,9 @@ def load(env_file: str | None = None) -> Config:
         account_size=_f("ACCOUNT_SIZE", 100_000),
         telegram_token=e("TELEGRAM_BOT_TOKEN", ""),
         telegram_chat=e("TELEGRAM_CHAT_ID", ""),
+        discord_token=e("DISCORD_BOT_TOKEN", ""),
+        discord_channel=e("DISCORD_CHANNEL_ID", ""),
+        discord_owner=e("DISCORD_OWNER_ID", ""),
         notify_steps=_b("NOTIFY_STEPS", True),
         engine=Settings(
             kz_only=_b("KZ_ONLY", True),
