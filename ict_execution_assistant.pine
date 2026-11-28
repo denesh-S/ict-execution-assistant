@@ -14,11 +14,13 @@ showMO    = input.bool(true,  "Midnight Open (00:00)",    group=grpL)
 show830   = input.bool(true,  "08:30 Open",               group=grpL)
 showAsiaL = input.bool(true,  "Asia High / Low",          group=grpL)
 showLonL  = input.bool(true,  "London High / Low",        group=grpL)
+showNYL   = input.bool(true,  "New York High / Low",      group=grpL)
 hideSwept = input.bool(false, "Remove swept levels (instead of greying out)", group=grpL)
 
 grpS = "Sessions (NY time, HHMM-HHMM)"
 asiaSess  = input.string("2000-0000", "Asia",   group=grpS)
 lonSess   = input.string("0200-0500", "London", group=grpS)
+nySess    = input.string("0700-1000", "New York", group=grpS)
 showBoxes = input.bool(true, "Show session range boxes", group=grpS)
 
 grpK = "Killzones (NY time, HHMM-HHMM)"
@@ -38,6 +40,7 @@ cMO    = input.color(#2196f3, "Midnight Open", group=grpC)
 c830   = input.color(#00bcd4, "08:30 Open",    group=grpC)
 cAsia  = input.color(#fdd835, "Asia",          group=grpC)
 cLon   = input.color(#4caf50, "London",        group=grpC)
+cNY    = input.color(#ec407a, "New York",      group=grpC)
 cSwept = input.color(#787b86, "Swept level",   group=grpC)
 cKZ    = input.color(color.new(#2962ff, 92), "Killzone bg",      group=grpC)
 cSB    = input.color(color.new(#ff5252, 88), "Silver Bullet bg", group=grpC)
@@ -279,9 +282,10 @@ cross830 = nyMin >= 510 and (newDay or nyMin[1] < 510)
 if tfOK and tf30 and show830 and cross830 and not newDay
     f_add("08:30 Open", open, 0, c830)
 
-// ═════════════════════════ 3) SESSIONS: Asia & London range ═════════════════════════
+// ═════════════════════════ 3) SESSIONS: Asia, London & New York range ═════════════════════════
 inAsia = f_in(nyMin, asiaSess)
 inLon  = f_in(nyMin, lonSess)
+inNYs  = f_in(nyMin, nySess)
 
 var float aHi = na
 var float aLo = na
@@ -289,6 +293,9 @@ var box aBox = na
 var float lHi = na
 var float lLo = na
 var box lBox = na
+var float nHi = na
+var float nLo = na
+var box nBox = na
 
 // Asia
 if tfOK and inAsia and not inAsia[1]
@@ -323,6 +330,23 @@ else if tfOK and inLon
 if tfOK and showLonL and not inLon and inLon[1] and not na(lHi)
     f_add("London H", lHi, 1, cLon)
     f_add("London L", lLo, -1, cLon)
+
+// New York
+if tfOK and inNYs and not inNYs[1]
+    nHi := high, nLo := low
+    nBox := na
+    if showBoxes
+        nBox := box.new(bar_index, high, bar_index, low, border_color=color.new(cNY, 40),
+             bgcolor=color.new(cNY, 90), text="New York", text_color=cNY, text_size=size.small,
+             text_halign=text.align_left, text_valign=text.align_top, text_wrap=text.wrap_none)
+        f_keepBox(nBox)
+else if tfOK and inNYs
+    nHi := math.max(nHi, high), nLo := math.min(nLo, low)
+    if not na(nBox)
+        box.set_top(nBox, nHi), box.set_bottom(nBox, nLo), box.set_right(nBox, bar_index)
+if tfOK and showNYL and not inNYs and inNYs[1] and not na(nHi)
+    f_add("NY H", nHi, 1, cNY)
+    f_add("NY L", nLo, -1, cNY)
 
 // ═════════════════════════ 4) KILLZONES & SILVER BULLET ═════════════════════════
 bgcolor(tfOK and showKZ and inKZ ? cKZ : na, title="Killzone")

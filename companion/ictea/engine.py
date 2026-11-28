@@ -90,6 +90,7 @@ def in_window(minute: int, win: tuple[int, int]) -> bool:
 class Settings:
     asia: str = "2000-0000"
     london: str = "0200-0500"
+    new_york: str = "0700-1000"
     kz_london: str = "0200-0500"
     kz_ny_am: str = "0700-1000"
     kz_ny_pm: str = "1330-1600"
@@ -122,6 +123,7 @@ class Engine:
         self.s = s = settings or Settings()
         self.w_asia = window(s.asia)
         self.w_london = window(s.london)
+        self.w_ny = window(s.new_york)
         self.kzs = [("London", window(s.kz_london)),
                     ("NY AM", window(s.kz_ny_am)),
                     ("NY PM", window(s.kz_ny_pm))]
@@ -151,7 +153,8 @@ class Engine:
         # sessions
         self._prev_in_asia = False
         self._prev_in_london = False
-        self.a_hi = self.a_lo = self.l_hi = self.l_lo = None
+        self._prev_in_ny = False
+        self.a_hi = self.a_lo = self.l_hi = self.l_lo = self.n_hi = self.n_lo = None
 
         self.levels: list[Level] = []
         self.last_sh: float | None = None
@@ -311,9 +314,10 @@ class Engine:
                 self.levels.append(Level("PDL", self.pdl, -1, i))
 
         # 3) sessions
-        for name, win, attr in (("Asia", self.w_asia, "a"), ("London", self.w_london, "l")):
+        for name, win, attr, prev_attr in (("Asia", self.w_asia, "a", "_prev_in_asia"),
+                                           ("London", self.w_london, "l", "_prev_in_london"),
+                                           ("NY", self.w_ny, "n", "_prev_in_ny")):
             inside = in_window(minute, win)
-            prev_attr = "_prev_in_asia" if attr == "a" else "_prev_in_london"
             was = getattr(self, prev_attr)
             hi_attr, lo_attr = f"{attr}_hi", f"{attr}_lo"
             if inside and not was:

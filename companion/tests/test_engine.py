@@ -185,3 +185,15 @@ def test_trend_bias_blocks_counter_trend_long():
     # long scenario's entry (99.9) sits below its long EMA (~100) → counter-trend → skipped
     eng, ev = run(long_scenario(), Settings(bias="trend", bias_len=600))
     assert not any(e.kind == "ready" for e in ev)
+
+
+def test_new_york_session_levels_created_after_session():
+    eng, _ = run(long_scenario())          # scenario ends at 08:05, still inside the NY session
+    assert not any(l.name.startswith("NY ") for l in eng.levels)
+    f = Feed(datetime.fromtimestamp(eng.last_t / 1000, NY) + timedelta(minutes=5))
+    f.base(at(24, 10, 5))                  # run past 10:00 NY → NY H / NY L appear
+    for c in f.candles:
+        eng.update(c)
+    names = {l.name: l.price for l in eng.levels}
+    assert "NY H" in names and "NY L" in names
+    assert names["NY H"] == pytest.approx(102.8)

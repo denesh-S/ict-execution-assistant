@@ -69,7 +69,7 @@ class Config:
 # here use the field name in upper case (e.g. STOP_MODE → stop_mode).
 ENV_ALIASES = {"DISPLACEMENT": "disp_mult", "SWING_STRENGTH": "piv_len", "KZ_LONDON": "kz_london",
                "KZ_NY_AM": "kz_ny_am", "KZ_NY_PM": "kz_ny_pm", "ASIA_SESSION": "asia",
-               "LONDON_SESSION": "london"}
+               "LONDON_SESSION": "london", "NY_SESSION": "new_york"}
 CHOICES = {"entry_mode": ("ce", "edge"), "stop_mode": ("sweep", "fvg"),
            "bias": ("none", "trend", "pd", "trend+pd"), "sweep_levels": ("all", "htf")}
 
@@ -102,7 +102,7 @@ def engine_settings() -> Settings:
             raise SystemExit(f"Bad value in .env: {env_name}={raw} (expected {type(default).__name__})")
         if field_name in CHOICES and val not in CHOICES[field_name]:
             raise SystemExit(f"Bad value in .env: {env_name}={raw}. Use one of: {', '.join(CHOICES[field_name])}")
-        if field_name in ("asia", "london", "kz_london", "kz_ny_am", "kz_ny_pm"):
+        if field_name in ("asia", "london", "new_york", "kz_london", "kz_ny_am", "kz_ny_pm"):
             import re
             if not re.fullmatch(r"\d{4}-\d{4}", val):
                 raise SystemExit(f"Bad value in .env: {env_name}={raw}. Use HHMM-HHMM, e.g. 0700-1000")

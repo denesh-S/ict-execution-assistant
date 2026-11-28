@@ -14,7 +14,7 @@ The repo has two parts:
 | Manual step | Indicator |
 |---|---|
 | Mark PDH/PDL, PWH/PWL, midnight open, 08:30 open | Drawn automatically every day |
-| Draw Asia and London session ranges | Session boxes plus high/low levels |
+| Draw Asia, London and New York session ranges | Session boxes plus high/low levels |
 | Shade killzones and silver-bullet windows, check the clock | Background shading in New York time |
 | Watch for a liquidity sweep | Swept levels are crossed out (✕) and labelled |
 | Spot the MSS with displacement | Detected and marked with an MSS line |
