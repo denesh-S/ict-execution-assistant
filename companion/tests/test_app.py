@@ -173,3 +173,13 @@ def test_discord_buttons_disabled_without_owner():
     who = FakeInteraction(42)
     asyncio.run(n.handle_press(who, "place:BTC-1"))
     assert pressed == [] and "DISCORD_OWNER_ID" in who.response.ephemeral[0]
+
+
+def test_test_buttons_never_place_orders():
+    app, key = make_app()
+    app._test_done = asyncio.Event()
+    asyncio.run(app.on_press("testplace:x", 1, app.discord))
+    asyncio.run(app.on_press("testskip:x", 2, app.tg))
+    assert app.trade.placed == []
+    assert "No order was sent" in app.discord.edits[-1][1]
+    assert "Skip button works" in app.tg.edits[-1][1]

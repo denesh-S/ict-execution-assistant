@@ -3,6 +3,7 @@
     python -m ictea scan       # replay recent history and list the setups found
     python -m ictea accounts   # list accounts for MFFP_TRADE_KEY
     python -m ictea backtest   # test the rules on months of history (see --help)
+    python -m ictea test-alert # send a TEST alert with buttons to Discord/Telegram (never trades)
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from .stream import StreamFatal
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="ictea", description="ICT Execution Assistant companion for MyFundedPerps")
-    ap.add_argument("command", choices=["run", "scan", "accounts", "backtest"])
+    ap.add_argument("command", choices=["run", "scan", "accounts", "backtest", "test-alert"])
     ap.add_argument("--env", help="path to .env file (default: ./.env)")
     ap.add_argument("-v", "--verbose", action="store_true")
     bt = ap.add_argument_group("backtest options")
@@ -61,6 +62,8 @@ def main() -> None:
                 await app.run()
             elif args.command == "scan":
                 await app.scan()
+            elif args.command == "test-alert":
+                await app.test_alert()
             elif args.command == "backtest":
                 await app.backtest(args.days, overrides, args.compare, args.csv, not args.no_trades)
             else:

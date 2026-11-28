@@ -188,6 +188,9 @@ class App:
     # ───────────── button presses ─────────────
     async def on_press(self, data: str, message_id: int, source=None) -> None:
         action, _, setup_id = data.partition(":")
+        if action in ("testplace", "testskip"):
+            await self._on_test_press(action, message_id, source)
+            return
         pend = self.pending.get(setup_id)
         msgs = pend["msgs"] if pend else ({source.name: message_id} if source else {})
 
@@ -324,6 +327,55 @@ class App:
             bt.write_csv(res, csv_path)
             print()
             print(f"Trades saved to {csv_path}")
+
+    # ───────────── test alert ─────────────
+    TEST_TEXT = "\n".join([
+        "🧪 TEST ALERT (not a real setup, no order will be sent)",
+        "🟢 [{label}] SP500 LONG READY · NY AM",
+        "Sweep Asia L → MSS → FVG 6,840.00–6,846.00",
+        "",
+        "Entry   6,846.00 (limit)",
+        "Stop    6,831.00",
+        "Target  6,885.00 (PDH) · 2.60R",
+        "Size    3.333 SP500 ≈ $22,818 · risk $50 · 1x",
+        "",
+        "Press a button to check it works.",
+    ])
+
+    async def _on_test_press(self, action: str, message_id: int, source) -> None:
+        self._test_done.set()
+        who = source.name if source else "?"
+        if action == "testskip":
+            text = f"🧪 TEST: ❌ Skip button works ({who}). Nothing was sent."
+        else:
+            mode = ("a real setup WOULD place a bracket order on your "
+                    + ("SANDBOX" if self.trade and self.trade.is_sandbox else "LIVE") + " account")
+            if not self.trade:
+                mode = "but MFFP_TRADE_KEY is empty, so real alerts show no buttons yet"
+            text = f"🧪 TEST: ✅ Place order button works ({who}). No order was sent. Note: {mode}."
+        await source.edit(message_id, text)
+        print(text, flush=True)
+
+    async def test_alert(self, wait: int = 180) -> None:
+        if not self.notifiers:
+            raise SystemExit("No Discord or Telegram configured in this .env, nothing to test.")
+        self._test_done = asyncio.Event()
+        tasks = [asyncio.create_task(n.run(self.on_press)) for n in self.notifiers]
+        try:
+            msgs = await self.notify(self.TEST_TEXT.format(label=self.cfg.label or "ICT-EA"),
+                                     [("✅ Place order", "testplace:x"), ("❌ Skip", "testskip:x")])
+            if not msgs:
+                raise SystemExit("The test alert could not be sent. Check the warnings above.")
+            print(f"Test alert sent to: {', '.join(msgs)}. Press a button within {wait}s "
+                  f"(Discord: only DISCORD_OWNER_ID can press).", flush=True)
+            try:
+                await asyncio.wait_for(self._test_done.wait(), wait)
+                await asyncio.sleep(2)          # let the edit go out
+            except asyncio.TimeoutError:
+                print("No button pressed in time.")
+        finally:
+            for t in tasks:
+                t.cancel()
 
     async def list_accounts(self) -> None:
         if not self.trade:
