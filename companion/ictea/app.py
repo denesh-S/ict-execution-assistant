@@ -133,12 +133,12 @@ class App:
             f"{icon} {tag}{plan.symbol} {plan.label} READY · {plan.killzone or 'outside killzone'}",
             f"Sweep {plan.sweep_name} → MSS → FVG {fmt(plan.fvg_bot)}–{fmt(plan.fvg_top)}",
             "",
-            f"Entry   {fmt(plan.entry)} (limit)",
-            f"Stop    {fmt(plan.stop)}",
-            f"Target  {fmt(plan.target)} ({plan.target_name}) · {plan.rr:.2f}R",
+            f"Entry        {fmt(plan.entry)} (limit order)",
+            f"Stop-loss    {fmt(plan.stop)}  (-1R)",
+            f"Take-profit  {fmt(plan.target)}  ({plan.target_name} · +{plan.rr:.2f}R)",
         ]
         if sized:
-            lines.append(f"Size    {sized.size:g} {plan.symbol} ≈ ${sized.notional:,.0f} · "
+            lines.append(f"Size         {sized.size:g} {plan.symbol} ≈ ${sized.notional:,.0f} · "
                          f"risk ${sized.risk_usd:,.0f} · {sized.leverage}x")
             lines += [f"⚠ {n}" for n in sized.notes]
         if err:
@@ -235,7 +235,7 @@ class App:
         oid = order_id_of(order) or "?"
         self.orders[setup_id] = oid
         await reply(f"{self.plan_text(plan, sized, None)}\n\n✅ Limit order placed ({oid}) "
-                    f"with stop and target attached.")
+                    f"with stop-loss {fmt(plan.stop)} and take-profit {fmt(plan.target)} attached.")
 
     # ───────────── run ─────────────
     async def run(self) -> None:
@@ -334,11 +334,12 @@ class App:
         "🟢 [{label}] SP500 LONG READY · NY AM",
         "Sweep Asia L → MSS → FVG 6,840.00–6,846.00",
         "",
-        "Entry   6,846.00 (limit)",
-        "Stop    6,831.00",
-        "Target  6,885.00 (PDH) · 2.60R",
-        "Size    3.333 SP500 ≈ $22,818 · risk $50 · 1x",
+        "Entry        6,846.00 (limit order)",
+        "Stop-loss    6,831.00  (-1R)",
+        "Take-profit  6,885.00  (PDH · +2.60R)",
+        "Size         3.333 SP500 ≈ $22,818 · risk $50 · 1x",
         "",
+        "Place order sends the entry WITH the stop-loss and take-profit attached.",
         "Press a button to check it works.",
     ])
 
