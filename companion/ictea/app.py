@@ -16,6 +16,13 @@ from .telegram import Telegram
 log = logging.getLogger("ictea")
 
 
+# Friendly names → the symbol MFFP's API uses
+ALIASES = {
+    "NAS100": "XYZ100", "NASDAQ": "XYZ100", "NQ": "XYZ100", "US100": "XYZ100", "NDX": "XYZ100",
+    "SPX": "SP500", "SNP": "SP500", "SP": "SP500", "ES": "SP500", "US500": "SP500",
+}
+
+
 def fmt(p: float) -> str:
     d = 2 if p >= 100 else 4 if p >= 1 else 6
     return f"{p:,.{d}f}"
@@ -57,7 +64,7 @@ class App:
         self.markets = await self.public.markets()
         subs = []
         for sym in self.cfg.symbols:
-            m = self.markets.get(sym)
+            m = self.markets.get(sym) or self.markets.get(ALIASES.get(sym, ""))
             if not m:
                 raise SystemExit(f"Unknown symbol {sym}. Known: {', '.join(sorted(self.markets))}")
             key = (m["provider"], m["coin"])
@@ -112,8 +119,9 @@ class App:
 
     def plan_text(self, plan: Plan, sized: SizedOrder | None, err: str | None) -> str:
         icon = "🟢" if plan.direction == 1 else "🔴"
+        tag = f"[{self.cfg.label}] " if self.cfg.label else ""
         lines = [
-            f"{icon} {plan.symbol} {plan.label} READY · {plan.killzone or 'outside killzone'}",
+            f"{icon} {tag}{plan.symbol} {plan.label} READY · {plan.killzone or 'outside killzone'}",
             f"Sweep {plan.sweep_name} → MSS → FVG {fmt(plan.fvg_bot)}–{fmt(plan.fvg_top)}",
             "",
             f"Entry   {fmt(plan.entry)} (limit)",
@@ -239,7 +247,8 @@ class App:
         mode = "alerts + one-tap orders" if (self.trade and self.notifiers) else "alerts only"
         apps = ", ".join(n.name for n in self.notifiers) or "console only"
         tasks = [asyncio.create_task(n.run(self.on_press)) for n in self.notifiers]
-        await self.notify(f"ICT-EA companion started · {', '.join(self.cfg.symbols)} · {self.cfg.interval} · "
+        name = f"ICT-EA ({self.cfg.label})" if self.cfg.label else "ICT-EA companion"
+        await self.notify(f"{name} started · {', '.join(self.cfg.symbols)} · {self.cfg.interval} · "
                           f"{mode} · {apps}")
         tasks.append(asyncio.create_task(md.run(subs, self.cfg.interval, self.cfg.history, on_history, on_candle)))
         try:

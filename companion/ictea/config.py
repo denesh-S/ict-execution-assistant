@@ -45,6 +45,7 @@ class Config:
     discord_token: str = ""
     discord_channel: str = ""
     discord_owner: str = ""
+    label: str = ""
     notify_steps: bool = True
     engine: Settings = field(default_factory=Settings)
 
@@ -79,6 +80,7 @@ def load(env_file: str | None = None) -> Config:
         discord_token=e("DISCORD_BOT_TOKEN", ""),
         discord_channel=e("DISCORD_CHANNEL_ID", ""),
         discord_owner=e("DISCORD_OWNER_ID", ""),
+        label=e("BOT_LABEL", ""),
         notify_steps=_b("NOTIFY_STEPS", True),
         engine=Settings(
             kz_only=_b("KZ_ONLY", True),

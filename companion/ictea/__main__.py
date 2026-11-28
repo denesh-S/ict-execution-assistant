@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import sys
 
 from . import config
 from .app import App
@@ -20,9 +21,15 @@ def main() -> None:
     ap.add_argument("--env", help="path to .env file (default: ./.env)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):      # emoji / box characters on any Windows console
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("discord.client").setLevel(logging.ERROR)   # hides "voice not supported" noise
 
     app = App(config.load(args.env))
 
