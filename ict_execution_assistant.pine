@@ -61,6 +61,7 @@ minRR     = input.float(2.0,    "Minimum R:R for liquidity target", step=0.5, gr
 maxRR     = input.float(5.0,    "Maximum R:R for liquidity target", step=0.5, group=grpP)
 fallbackRR= input.float(2.0,    "Fallback target if no level (R)", step=0.5, group=grpP)
 showPlan  = input.bool(true,    "Draw entry / stop / target lines", group=grpP)
+keepOld   = input.bool(false,   "Keep old trade plans on the chart", group=grpP)
 cSL       = input.color(#ef5350, "Stop line",   group=grpP)
 cTP       = input.color(#26a69a, "Target line", group=grpP)
 cEN       = input.color(#d1d4dc, "Entry line",  group=grpP)
@@ -295,7 +296,8 @@ if tfOK and inAsia and not inAsia[1]
     aBox := na
     if showBoxes
         aBox := box.new(bar_index, high, bar_index, low, border_color=color.new(cAsia, 40),
-             bgcolor=color.new(cAsia, 90), text="Asia", text_color=cAsia)
+             bgcolor=color.new(cAsia, 90), text="Asia", text_color=cAsia, text_size=size.small,
+             text_halign=text.align_left, text_valign=text.align_top, text_wrap=text.wrap_none)
         f_keepBox(aBox)
 else if tfOK and inAsia
     aHi := math.max(aHi, high), aLo := math.min(aLo, low)
@@ -311,7 +313,8 @@ if tfOK and inLon and not inLon[1]
     lBox := na
     if showBoxes
         lBox := box.new(bar_index, high, bar_index, low, border_color=color.new(cLon, 40),
-             bgcolor=color.new(cLon, 90), text="London", text_color=cLon)
+             bgcolor=color.new(cLon, 90), text="London", text_color=cLon, text_size=size.small,
+             text_halign=text.align_left, text_valign=text.align_top, text_wrap=text.wrap_none)
         f_keepBox(lBox)
 else if tfOK and inLon
     lHi := math.max(lHi, high), lLo := math.min(lLo, low)
@@ -444,6 +447,9 @@ if enter3
     pQty := pRisk > 0 ? (acctSize * riskPct / 100) / pRisk : na
 
     if showPlan
+        if not keepOld          // remove the previous plan's lines and labels
+            line.delete(lnE), line.delete(lnS), line.delete(lnT)
+            label.delete(lbE), label.delete(lbS), label.delete(lbT)
         lnE := line.new(bar_index, pE, bar_index + 1, pE, color=cEN, width=1)
         lnS := line.new(bar_index, pS, bar_index + 1, pS, color=cSL, width=1)
         lnT := line.new(bar_index, pT, bar_index + 1, pT, color=cTP, width=1)
