@@ -1,0 +1,61 @@
+//@version=5
+// ─────────────────────────────────────────────────────────────────────────────
+//  Perp → Futures Size
+//  Type your MFFP order size (the Size USD box, with leverage) and see what it
+//  equals in CME futures contracts, and how much you make or lose per point.
+//
+//  HOW TO USE
+//  1. Settings → "Type your size with leverage (USD)": the number from the
+//     Size box in the MFFP order panel.
+//  2. Futures contract: ES / MES for SP500, NQ / MNQ for NAS100, ...
+//  MFFP share code: MFP-H28G-0141
+//  https://github.com/denesh-S/ict-execution-assistant
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Perp → Futures Size", overlay=true)
+
+orderUsd = input.float(10000, "Type your size with leverage (USD)", minval=1, step=100,
+     tooltip="The number in the Size (USD) box of the MFFP order panel.")
+contract = input.string("ES / MES (S&P 500)", "Futures contract",
+     options=["ES / MES (S&P 500)", "NQ / MNQ (Nasdaq-100)", "YM / MYM (Dow 30)", "RTY / M2K (Russell 2000)",
+              "GC / MGC (Gold)", "CL / MCL (Crude oil)", "BTC / MBT (Bitcoin)", "ETH / MET (Ether)"])
+tblPos   = input.string("Bottom right", "Panel position",
+     options=["Top right", "Top left", "Bottom right", "Bottom left", "Middle right"])
+
+// $ per 1-point move for micro / mini
+ci = contract == "ES / MES (S&P 500)" ? 0 : contract == "NQ / MNQ (Nasdaq-100)" ? 1 :
+     contract == "YM / MYM (Dow 30)" ? 2 : contract == "RTY / M2K (Russell 2000)" ? 3 :
+     contract == "GC / MGC (Gold)" ? 4 : contract == "CL / MCL (Crude oil)" ? 5 :
+     contract == "BTC / MBT (Bitcoin)" ? 6 : 7
+string miniName  = array.get(array.from("ES", "NQ", "YM", "RTY", "GC", "CL", "BTC", "ETH"), ci)
+string microName = array.get(array.from("MES", "MNQ", "MYM", "M2K", "MGC", "MCL", "MBT", "MET"), ci)
+float  miniMult  = array.get(array.from(50.0, 20.0, 5.0, 50.0, 100.0, 1000.0, 5.0, 50.0), ci)
+float  microMult = array.get(array.from(5.0, 2.0, 0.5, 5.0, 10.0, 100.0, 0.1, 0.1), ci)
+
+f_usd(float x) => "$" + str.tostring(x, "#,##0.00")
+f_num(float x) => str.tostring(x, "#,##0.##")
+
+tPos = switch tblPos
+    "Top left"     => position.top_left
+    "Top right"    => position.top_right
+    "Bottom left"  => position.bottom_left
+    "Middle right" => position.middle_right
+    => position.bottom_right
+
+var table tb = table.new(tPos, 2, 4, bgcolor=color.new(#131722, 10),
+     border_color=color.new(color.gray, 70), border_width=1)
+
+f_row(int r, string a, string b, color tc) =>
+    table.cell(tb, 0, r, a, text_color=color.silver, text_size=size.normal, text_halign=text.align_left)
+    table.cell(tb, 1, r, b, text_color=tc, text_size=size.normal, text_halign=text.align_left)
+
+if barstate.islast
+    perPoint = orderUsd / close                 // perp units = $ per 1-point move
+    micros   = perPoint / microMult
+    minis    = perPoint / miniMult
+
+    table.cell(tb, 0, 0, "Perps → Futures", text_color=color.white, text_size=size.normal,
+         text_halign=text.align_left, bgcolor=color.new(#2962FF, 40))
+    table.merge_cells(tb, 0, 0, 1, 0)
+    f_row(1, "Order size", f_usd(orderUsd), color.white)
+    f_row(2, "Contract size", f_num(micros) + " " + microName + "  (" + f_num(minis) + " " + miniName + ")", color.lime)
+    f_row(3, "Per point", "±" + f_usd(perPoint), color.yellow)

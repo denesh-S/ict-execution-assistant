@@ -10,10 +10,11 @@ A Pine Script (v5) indicator for the **MyFundedPerps** chart that automates the 
 
 ![A setup alert in Discord with stop-loss, take-profit and position sizing](docs/images/discord-alert.png)
 
-The repo has two parts:
+The repo has three parts:
 
 - **`ict_execution_assistant.pine`**: the chart indicator.
 - **[`companion/`](companion/)**: a Python app built on the **MyFundedPerps WebSocket and REST API**. It watches the market for you, sends setups to Telegram and places the bracket order with one tap. Sizing comes from your live balance and remaining daily-loss room.
+- **[`perp_to_futures.pine`](#perp--futures-size)**: a small extra indicator that converts your perp order size into futures contracts.
 
 ## What it removes from your routine
 
@@ -81,6 +82,24 @@ It works on intraday timeframes up to **1h**; **1m–15m** is recommended. Set *
 - Position size doesn't include fees.
 - The stop isn't checked on the candle that fills the entry.
 - This is a decision aid, not financial advice.
+
+## Perp → Futures Size
+
+**MFFP share code: `MFP-H28G-0141`** · file: [`perp_to_futures.pine`](perp_to_futures.pine)
+
+For traders coming from futures. On perps you size in dollars, not contracts, so it's hard to tell whether you're trading 1 micro or 5. Type your order size (the number in MFFP's **Size (USD)** box, with leverage) into the indicator's settings and the panel shows:
+
+| Row | Meaning |
+|---|---|
+| **Order size** | the size you typed |
+| **Contract size** | what that equals in micros and minis |
+| **Per point** | how much you make or lose for each 1-point move |
+
+Example: $72,914 on SP500 at 7,282 → **2 MES (0.2 ES)**, **±$10.01 per point**.
+
+Contracts: ES / MES, NQ / MNQ, YM / MYM, RTY / M2K, GC / MGC, CL / MCL, BTC / MBT, ETH / MET. Pick the one that matches the chart (ES for SP500, NQ for NAS100).
+
+Pine scripts can't read the MFFP order panel, so the size has to be typed into the settings; it doesn't update live from the slider.
 
 ## License
 
