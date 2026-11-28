@@ -1,8 +1,28 @@
 //@version=5
-// ICT Execution Assistant — Step 1: Levels, Sessions & Killzones
-// Session boxes use each market's own city time (Tokyo, London, New York); killzones use New York time (ICT).
-// Every timezone follows its own daylight saving automatically.
-// The trading day always starts at 00:00 New York (same as MFFP's daily-loss reset).
+// ═══════════════════════════════════════════════════════════════════════════════
+//  ICT Execution Assistant  ·  free & open source (MIT)
+//  github.com/denesh-S/ict-execution-assistant
+// ───────────────────────────────────────────────────────────────────────────────
+//  Automates the ICT routine on the MyFundedPerps chart:
+//   • Key levels drawn every day: PDH/PDL, PWH/PWL, midnight & 08:30 opens,
+//     Asia / London / New York highs & lows. Swept levels turn grey with ✕.
+//   • Session boxes at real market hours (Tokyo 09:00, London 08:00, New York 09:30,
+//     each in its own city time, daylight saving automatic) + 2 custom boxes.
+//   • Killzones & silver-bullet windows (ICT New York times).
+//   • Setup detection: liquidity sweep → market structure shift with displacement → FVG.
+//   • Trade plan: LONG/SHORT entry at the FVG, stop beyond the sweep, target at the next
+//     untaken liquidity (min/max R:R), and position size from your account & risk %.
+//   • Checklist panel (top right) shows where the current setup stands.
+//
+//  Best on 1m–15m (works up to 1h). Set Account size & Risk % in the settings.
+//  The trading day starts at 00:00 New York, the same moment MFFP resets the daily loss.
+//
+//  Want alerts? MFFP's Pine engine can't send them. The free companion bot (same
+//  logic, built on the MFFP API) sends setups to Discord/Telegram with one-tap
+//  bracket orders. See the GitHub link above.
+//
+//  A decision aid, not financial advice. Past setups don't guarantee future results.
+// ═══════════════════════════════════════════════════════════════════════════════
 indicator("ICT Execution Assistant", shorttitle="ICT-EA", overlay=true,
      max_lines_count=500, max_labels_count=500, max_boxes_count=500)
 
