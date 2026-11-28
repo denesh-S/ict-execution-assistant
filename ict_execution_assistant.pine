@@ -1,6 +1,7 @@
 //@version=5
 // ICT Execution Assistant — Step 1: Levels, Sessions & Killzones
-// Session / killzone times default to New York time (ICT standard) and follow daylight saving automatically.
+// Session boxes use each market's own city time (Tokyo, London, New York); killzones use New York time (ICT).
+// Every timezone follows its own daylight saving automatically.
 // The trading day always starts at 00:00 New York (same as MFFP's daily-loss reset).
 indicator("ICT Execution Assistant", shorttitle="ICT-EA", overlay=true,
      max_lines_count=500, max_labels_count=500, max_boxes_count=500)
@@ -18,32 +19,46 @@ showLonL  = input.bool(true,  "London High / Low",        group=grpL)
 showNYL   = input.bool(true,  "New York High / Low",      group=grpL)
 hideSwept = input.bool(false, "Remove swept levels (instead of greying out)", group=grpL)
 
-grpS = "Session boxes (HHMM-HHMM)"
-sessTZ    = input.string("America/New_York", "Timezone for session & killzone times",
-     options=["America/New_York", "Europe/London", "UTC", "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore",
-              "Asia/Tokyo", "Australia/Sydney", "Europe/Berlin", "America/Chicago", "America/Los_Angeles"],
-     group=grpS)
+grpS = "Session boxes (each in its own city's time, HHMM-HHMM)"
 showBoxes = input.bool(true, "Show session boxes", group=grpS)
 boxAsia   = input.bool(true, "Asia box", group=grpS)
-asiaSess  = input.string("2000-0000", "Asia time", group=grpS)
+asiaSess  = input.string("0900-1530", "Asia time", group=grpS)
+asiaTZ    = input.string("Asia/Tokyo", "Asia timezone",
+     options=["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Singapore", "Australia/Sydney", "Asia/Kolkata", "Asia/Dubai",
+              "Europe/London", "Europe/Berlin", "UTC", "America/New_York", "America/Chicago", "America/Los_Angeles"], group=grpS)
 boxLon    = input.bool(true, "London box", group=grpS)
-lonSess   = input.string("0200-0500", "London time", group=grpS)
+lonSess   = input.string("0800-1630", "London time", group=grpS)
+lonTZ     = input.string("Europe/London", "London timezone",
+     options=["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Singapore", "Australia/Sydney", "Asia/Kolkata", "Asia/Dubai",
+              "Europe/London", "Europe/Berlin", "UTC", "America/New_York", "America/Chicago", "America/Los_Angeles"], group=grpS)
 boxNY     = input.bool(true, "New York box", group=grpS)
-nySess    = input.string("0930-1600", "New York time (open to close)", group=grpS)
+nySess    = input.string("0930-1600", "New York time", group=grpS)
+nyTZ      = input.string("America/New_York", "New York timezone",
+     options=["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Singapore", "Australia/Sydney", "Asia/Kolkata", "Asia/Dubai",
+              "Europe/London", "Europe/Berlin", "UTC", "America/New_York", "America/Chicago", "America/Los_Angeles"], group=grpS)
 
-grpU = "Custom boxes (HHMM-HHMM, same timezone)"
+grpU = "Custom boxes (HHMM-HHMM)"
 c1On   = input.bool(false, "Custom box 1", group=grpU)
 c1Name = input.string("NY AM", "Box 1 name", group=grpU)
 c1Sess = input.string("0930-1200", "Box 1 time", group=grpU)
+c1TZ   = input.string("America/New_York", "Box 1 timezone",
+     options=["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Singapore", "Australia/Sydney", "Asia/Kolkata", "Asia/Dubai",
+              "Europe/London", "Europe/Berlin", "UTC", "America/New_York", "America/Chicago", "America/Los_Angeles"], group=grpU)
 c1Col  = input.color(#ffa726, "Box 1 colour", group=grpU)
 c1Lvl  = input.bool(false, "Box 1: draw its high / low as levels", group=grpU)
 c2On   = input.bool(false, "Custom box 2", group=grpU)
 c2Name = input.string("NY PM", "Box 2 name", group=grpU)
 c2Sess = input.string("1330-1600", "Box 2 time", group=grpU)
+c2TZ   = input.string("America/New_York", "Box 2 timezone",
+     options=["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Singapore", "Australia/Sydney", "Asia/Kolkata", "Asia/Dubai",
+              "Europe/London", "Europe/Berlin", "UTC", "America/New_York", "America/Chicago", "America/Los_Angeles"], group=grpU)
 c2Col  = input.color(#78909c, "Box 2 colour", group=grpU)
 c2Lvl  = input.bool(false, "Box 2: draw its high / low as levels", group=grpU)
 
-grpK = "Killzones (HHMM-HHMM, same timezone)"
+grpK = "Killzones (HHMM-HHMM, ICT times)"
+kzTZ   = input.string("America/New_York", "Killzone timezone",
+     options=["Asia/Tokyo", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Singapore", "Australia/Sydney", "Asia/Kolkata", "Asia/Dubai",
+              "Europe/London", "Europe/Berlin", "UTC", "America/New_York", "America/Chicago", "America/Los_Angeles"], group=grpK)
 showKZ = input.bool(true, "Show killzones", group=grpK)
 kzLon  = input.string("0200-0500", "London KZ", group=grpK)
 kzNYAM = input.string("0700-1000", "NY AM KZ",  group=grpK)
@@ -107,7 +122,10 @@ tfOK  = timeframe.isintraday and timeframe.in_seconds() <= 3600
 tf30  = timeframe.isintraday and timeframe.in_seconds() <= 1800
 
 nyMin = float(hour(time, TZ) * 60 + minute(time, TZ))            // New York clock: trading day, 08:30 open
-sMin  = float(hour(time, sessTZ) * 60 + minute(time, sessTZ))    // session clock (follows that zone's daylight saving)
+// minute of the day on any city's clock; each city follows its own daylight saving
+f_clock(string tz) =>
+    float(hour(time, tz) * 60 + minute(time, tz))
+sMin  = f_clock(kzTZ)                                             // killzone clock
 nyDom = dayofmonth(time, TZ)
 mdow  = (dayofweek(time, TZ) + 5) % 7            // Mon=0 … Sun=6
 newDay  = nyDom != nyDom[1]
@@ -304,11 +322,11 @@ if tfOK and tf30 and show830 and cross830 and not newDay
     f_add("08:30 Open", open, 0, c830)
 
 // ═════════════════════════ 3) SESSIONS: Asia, London & New York range ═════════════════════════
-inAsia = f_in(sMin, asiaSess)
-inLon  = f_in(sMin, lonSess)
-inNYs  = f_in(sMin, nySess)
-inC1   = c1On and f_in(sMin, c1Sess)
-inC2   = c2On and f_in(sMin, c2Sess)
+inAsia = f_in(f_clock(asiaTZ), asiaSess)
+inLon  = f_in(f_clock(lonTZ), lonSess)
+inNYs  = f_in(f_clock(nyTZ), nySess)
+inC1   = c1On and f_in(f_clock(c1TZ), c1Sess)
+inC2   = c2On and f_in(f_clock(c2TZ), c2Sess)
 
 var float aHi = na
 var float aLo = na

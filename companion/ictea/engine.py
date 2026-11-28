@@ -88,10 +88,14 @@ def in_window(minute: int, win: tuple[int, int]) -> bool:
 
 @dataclass
 class Settings:
-    session_tz: str = "America/New_York"   # timezone the session / killzone times are written in
-    asia: str = "2000-0000"
-    london: str = "0200-0500"
-    new_york: str = "0930-1600"   # regular New York session, open to close
+    session_tz: str = "America/New_York"   # timezone the KILLZONE times are written in (ICT: New York)
+    # Session boxes: real market hours, each in its own city's time (each follows its own DST)
+    asia: str = "0900-1530"
+    asia_tz: str = "Asia/Tokyo"
+    london: str = "0800-1630"
+    london_tz: str = "Europe/London"
+    new_york: str = "0930-1600"
+    ny_tz: str = "America/New_York"
     kz_london: str = "0200-0500"
     kz_ny_am: str = "0700-1000"
     kz_ny_pm: str = "1330-1600"
@@ -123,6 +127,9 @@ class Engine:
         self.symbol = symbol
         self.s = s = settings or Settings()
         self.sess_tz = ZoneInfo(s.session_tz)
+        self.session_zones = [("Asia", ZoneInfo(s.asia_tz), window(s.asia), "a", "_prev_in_asia"),
+                              ("London", ZoneInfo(s.london_tz), window(s.london), "l", "_prev_in_london"),
+                              ("NY", ZoneInfo(s.ny_tz), window(s.new_york), "n", "_prev_in_ny")]
         self.w_asia = window(s.asia)
         self.w_london = window(s.london)
         self.w_ny = window(s.new_york)
@@ -317,10 +324,9 @@ class Engine:
                 self.levels.append(Level("PDL", self.pdl, -1, i))
 
         # 3) sessions
-        for name, win, attr, prev_attr in (("Asia", self.w_asia, "a", "_prev_in_asia"),
-                                           ("London", self.w_london, "l", "_prev_in_london"),
-                                           ("NY", self.w_ny, "n", "_prev_in_ny")):
-            inside = in_window(minute, win)
+        for name, zone, win, attr, prev_attr in self.session_zones:
+            local = dt.astimezone(zone)
+            inside = in_window(local.hour * 60 + local.minute, win)
             was = getattr(self, prev_attr)
             hi_attr, lo_attr = f"{attr}_hi", f"{attr}_lo"
             if inside and not was:

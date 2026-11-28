@@ -1,9 +1,8 @@
 import pytest
 
 from ictea import backtest as bt
-from ictea.engine import Settings
 
-from test_engine import long_scenario
+from test_engine import Settings, long_scenario
 
 
 def test_backtest_scores_the_scenario_trade():

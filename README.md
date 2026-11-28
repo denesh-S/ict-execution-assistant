@@ -54,11 +54,10 @@ Status        LONG READY: limit at 67,415
 ## Settings
 
 - **Levels:** toggle each level, and remove swept levels instead of greying them out.
-- **Session boxes:** switch the Asia, London and New York boxes on or off and edit their times (`HHMM-HHMM`).
-- **Custom boxes:** two extra boxes with your own name, times and colour, and optional high/low levels.
-- **Timezone:** times default to **New York** (the ICT standard). You can type them in another zone instead (London, UTC, India, …).
-- **Daylight saving is automatic:** every zone follows its own daylight-saving rules, so New York 07:00 stays New York 07:00 all year. In a zone without daylight saving, such as India, the boxes move by one hour in local time when the US clocks change (March and November).
-- **Killzones and silver-bullet windows:** editable in the same timezone.
+- **Session boxes:** real market hours, each in its own city's time: **Asia** 09:00–15:30 Tokyo, **London** 08:00–16:30 London, **New York** 09:30–16:00 New York. Each box has its own switch, times and timezone.
+- **Daylight saving is automatic:** each city follows its own rules (Japan has none; the UK and US change on different dates). In India time that's Asia 05:30, London 13:30 in winter (12:30 in summer), New York 20:00 in winter (19:00 in summer).
+- **Custom boxes:** two extra boxes with your own name, times, timezone and colour, and optional high/low levels.
+- **Killzones and silver-bullet windows:** ICT times in New York time (London 02:00–05:00, NY AM 07:00–10:00, NY PM 13:30–16:00); editable.
 - **Setup detection:** swing strength, displacement strength, minimum FVG size, and wait limits for each stage.
 - **Trade plan:** account size, risk %, entry at the FVG midpoint (CE) or edge, stop buffer, minimum and maximum R:R (targets beyond the maximum are skipped) and fallback target.
 

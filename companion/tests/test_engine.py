@@ -2,7 +2,17 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from ictea.engine import NY, Candle, Engine, IN_TRADE, IDLE, Settings, in_window, window
+import dataclasses
+
+from ictea.engine import NY, Candle, Engine, IN_TRADE, IDLE, Settings as _Settings, in_window, window
+
+# The scenarios below are built on the ICT ranges (Asia 20:00-00:00 NY, London 02:00-05:00 NY).
+ICT_SESSIONS = dict(asia="2000-0000", asia_tz="America/New_York", london="0200-0500", london_tz="America/New_York")
+
+
+def Settings(**kw):
+    """Engine settings with the ICT session ranges the test scenarios rely on."""
+    return _Settings(**{**ICT_SESSIONS, **kw})
 
 
 def ms(dt: datetime) -> int:
@@ -63,7 +73,7 @@ def long_scenario() -> list[Candle]:
 
 
 def run(candles, settings=None):
-    eng = Engine("BTC", settings)
+    eng = Engine("BTC", settings or Settings())
     events = []
     for c in candles:
         events += eng.update(c)
@@ -127,7 +137,7 @@ def test_invalidation_when_fvg_closed_through():
 
 def test_duplicate_candles_ignored():
     candles = long_scenario()
-    eng = Engine("BTC")
+    eng = Engine("BTC", Settings())
     for c in candles[:50]:
         eng.update(c)
     idx = eng.idx
@@ -233,3 +243,25 @@ def test_default_new_york_box_starts_at_the_0930_open():
     for hh, mm, inside in ((14, 25, False), (14, 30, True), (20, 55, True), (21, 0, False)):
         dt = datetime(2026, 11, 27, hh, mm, tzinfo=_tz.utc).astimezone(NY)
         assert in_window(dt.hour * 60 + dt.minute, eng.w_ny) is inside, (hh, mm)
+
+
+
+def test_market_session_defaults_follow_each_city():
+    """Default boxes = real market hours. Asia opens 05:30 IST all year; London 13:30 IST in
+    winter and 12:30 IST in UK summer time; New York 20:00 IST in winter and 19:00 IST in summer."""
+    eng = Engine("X", _Settings())
+    zones = {name: (zone, win) for name, zone, win, *_ in eng.session_zones}
+
+    def opens_at(name, y, m, d, hh, mm):
+        zone, win = zones[name]
+        at_ = datetime(y, m, d, hh, mm, tzinfo=_tz.utc)
+        before = at_ - timedelta(minutes=5)
+        inside = lambda t: in_window(t.astimezone(zone).hour * 60 + t.astimezone(zone).minute, win)
+        return inside(at_) and not inside(before)
+
+    assert opens_at("Asia", 2026, 11, 27, 0, 0)       # 05:30 IST
+    assert opens_at("Asia", 2026, 7, 15, 0, 0)        # 05:30 IST (Japan has no DST)
+    assert opens_at("London", 2026, 11, 27, 8, 0)     # 13:30 IST (GMT)
+    assert opens_at("London", 2026, 7, 15, 7, 0)      # 12:30 IST (BST)
+    assert opens_at("NY", 2026, 11, 27, 14, 30)       # 20:00 IST (EST)
+    assert opens_at("NY", 2026, 7, 15, 13, 30)        # 19:00 IST (EDT)

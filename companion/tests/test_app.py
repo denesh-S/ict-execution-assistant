@@ -4,7 +4,7 @@ from ictea.app import App
 from ictea.config import Config
 from ictea.engine import Engine, Event, READY
 
-from test_engine import long_scenario
+from test_engine import Settings, long_scenario
 
 BTC_MARKET = {"symbol": "BTC", "coin": "BTCUSDT", "provider": "binance", "market_id": "binance|BTCUSDT",
               "size_step": 0.001, "min_size": 0.001, "min_notional": 10, "max_leverage": 10, "tick_size": 1e-8}
@@ -50,7 +50,7 @@ def make_app():
     app.notifiers = [app.tg, app.discord]
     app.account_id = "acc_1"
     key = ("binance", "BTCUSDT")
-    app.engines[key] = Engine("BTC")
+    app.engines[key] = Engine("BTC", Settings())
     app.market_of["BTC"] = BTC_MARKET
     return app, key
 

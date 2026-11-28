@@ -69,7 +69,7 @@ class Config:
 # here use the field name in upper case (e.g. STOP_MODE → stop_mode).
 ENV_ALIASES = {"DISPLACEMENT": "disp_mult", "SWING_STRENGTH": "piv_len", "KZ_LONDON": "kz_london",
                "KZ_NY_AM": "kz_ny_am", "KZ_NY_PM": "kz_ny_pm", "ASIA_SESSION": "asia",
-               "LONDON_SESSION": "london", "NY_SESSION": "new_york"}
+               "LONDON_SESSION": "london", "NY_SESSION": "new_york", "KZ_TZ": "session_tz"}
 CHOICES = {"entry_mode": ("ce", "edge"), "stop_mode": ("sweep", "fvg"),
            "bias": ("none", "trend", "pd", "trend+pd"), "sweep_levels": ("all", "htf")}
 
@@ -106,7 +106,7 @@ def engine_settings() -> Settings:
             import re
             if not re.fullmatch(r"\d{4}-\d{4}", val):
                 raise SystemExit(f"Bad value in .env: {env_name}={raw}. Use HHMM-HHMM, e.g. 0700-1000")
-        if field_name == "session_tz":
+        if field_name in ("session_tz", "asia_tz", "london_tz", "ny_tz"):
             from zoneinfo import ZoneInfo
             try:
                 ZoneInfo(val)
