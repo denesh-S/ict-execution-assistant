@@ -422,6 +422,50 @@ class App:
             for t in tasks:
                 t.cancel()
 
+    async def test_order(self) -> None:
+        """Sandbox only: place a tiny limit order far from the market (cannot fill) with
+        SL/TP attached, confirm MFFP accepted it, then cancel it."""
+        import math
+        if not self.trade:
+            raise SystemExit("Set MFFP_TRADE_KEY to your sandbox key (fp_test_...) first.")
+        if not self.trade.is_sandbox:
+            raise SystemExit("test-order only runs with a SANDBOX key (fp_test_...). Refusing to touch a live account.")
+        await self.prepare()
+        sym = self.cfg.symbols[0]
+        m = self.market_of[sym]
+        q = await self.public.quote(m["market_id"])
+        mid = float(q.get("mid") or (float(q["bid"]) + float(q["ask"])) / 2)
+        tick = m.get("tick_size", 1e-8)
+        limit = round_price(mid * 0.80, tick)                  # 20% below the market: will not fill
+        stop = round_price(limit * 0.99, tick)
+        target = round_price(limit * 1.02, tick)
+        step = m["size_step"]
+        size = max(m["min_size"], (m["min_notional"] * 1.5) / limit)
+        size = round(math.ceil(size / step) * step, 8)
+        print(f"Sandbox account {self.account_id} · {sym} ({m['market_id']}) mid {fmt(mid)}")
+        print(f"Placing TEST limit BUY {size:g} @ {fmt(limit)}  SL {fmt(stop)}  TP {fmt(target)}  (20% below market, cannot fill)")
+        try:
+            order = await self.trade.place_limit_bracket(
+                account_id=self.account_id, market_id=m["market_id"], side="buy", size=size,
+                limit_price=limit, take_profit=target, stop_loss=stop, leverage=1,
+                client_order_id=f"ictea-test-{int(time.time())}")
+        except MffpError as e:
+            raise SystemExit(f"❌ MFFP rejected the test order: {e}")
+        oid = order_id_of(order)
+        print(f"✅ Order accepted: id {oid} · status {order.get('status')}")
+        sl = order.get("attached_stop_loss_price") or order.get("stop_loss_price")
+        tp = order.get("attached_take_profit_price") or order.get("take_profit_price")
+        print(f"   attached stop-loss: {sl}   attached take-profit: {tp}")
+        if sl is None or tp is None:
+            print("   (field names differ from the docs; full order:", {k: order[k] for k in sorted(order)}, ")")
+        print("   → check MFFP sandbox › Open Orders now; cancelling in 20 seconds...")
+        await asyncio.sleep(20)
+        try:
+            await self.trade.cancel_order(oid)
+            print(f"🧹 Cancelled test order {oid}. Order path verified end to end.")
+        except MffpError as e:
+            print(f"⚠ Could not cancel {oid}: {e}. Cancel it by hand in MFFP › Open Orders.")
+
     async def list_accounts(self) -> None:
         if not self.trade:
             raise SystemExit("Set MFFP_TRADE_KEY first.")

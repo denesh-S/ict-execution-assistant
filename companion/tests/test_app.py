@@ -210,3 +210,15 @@ def test_forged_risk_value_is_refused():
     asyncio.run(app.on_press(f"place:{setup_id}:5", 1, app.tg))   # 5% isn't an offered option
     assert app.trade.placed == []
     assert "not one of the allowed options" in app.tg.edits[-1][1]
+
+
+def test_test_order_refuses_live_keys():
+    from ictea.app import App as _App
+    from ictea.config import Config as _Config
+    live = _App(_Config(trade_key="fp_live_abc"))
+    with pytest.raises(SystemExit) as e:
+        asyncio.run(live.test_order())
+    assert "SANDBOX" in str(e.value)
+    none = _App(_Config(trade_key=""))
+    with pytest.raises(SystemExit):
+        asyncio.run(none.test_order())

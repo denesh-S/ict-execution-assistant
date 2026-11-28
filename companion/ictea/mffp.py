@@ -89,6 +89,13 @@ class MffpRest:
     async def cancel_order(self, order_id: str) -> None:
         await self._req("DELETE", f"/orders/{order_id}")
 
+    async def get_order(self, order_id: str) -> dict:
+        return (await self._req("GET", f"/orders/{order_id}"))["data"]
+
+    async def quote(self, market_id: str) -> dict:
+        res = await self._req("GET", f"/markets/{market_id}/quote")
+        return res.get("data", res) if isinstance(res, dict) else {}
+
 
 def order_id_of(order: dict) -> str | None:
     return order.get("id") or order.get("order_id")
