@@ -1,5 +1,7 @@
 # ICT Execution Assistant
 
+**MFFP share code: `MFP-6KH3-ZE83`** · Pine indicator + API companion bot · MIT licensed
+
 A Pine Script (v5) indicator for the **MyFundedPerps** chart that automates the repetitive parts of trading an ICT setup. It marks the levels, watches for the setup, and hands you a ready trade plan. You only decide yes or no.
 
 > Built for prop traders. The trading day starts at **00:00 New York**, the same moment MFFP resets the daily loss limit.
@@ -47,9 +49,17 @@ Status        LONG READY: limit at 67,415
 
 ## Install on MyFundedPerps
 
-1. Copy `ict_execution_assistant.pine`.
-2. Open the **Scripts** page, paste it into the editor and save. Any errors show in the Problems panel.
-3. Add it to a trade chart. It works on intraday timeframes up to **1h**. Recommended: **1m–15m** on crypto.
+**Quickest: add it with the share code**
+
+1. On the MFFP trade page, click **</> Scripts** in the chart toolbar (beside Alerts).
+2. Paste the share code **`MFP-6KH3-ZE83`** into the share code field and click **Add**.
+3. Turn on **On Trade** to show it on your charts.
+
+You can also find it as **"ICT Execution Assistant"** in the Scripts **Public Library**, or open the [share link](https://myfundedperpetuals.com/scripts/shared/yAGJp_bf3UOBOzr0HsWx-vy1iToSu-QU3SsAlhMjikU).
+
+**Or from this repo:** copy `ict_execution_assistant.pine`, then in **</> Scripts** click **Import**, paste it and save.
+
+It works on intraday timeframes up to **1h**; **1m–15m** is recommended. Set **Account size** and **Risk %** in the indicator settings.
 
 ## Settings
 
