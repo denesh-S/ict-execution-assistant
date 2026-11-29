@@ -433,7 +433,7 @@ class App:
         await self.prepare()
         sym = self.cfg.symbols[0]
         m = self.market_of[sym]
-        q = await self.public.quote(m["market_id"])
+        q = await self.trade.quote(m["market_id"])          # quotes need an API key
         mid = float(q.get("mid") or (float(q["bid"]) + float(q["ask"])) / 2)
         tick = m.get("tick_size", 1e-8)
         limit = round_price(mid * 0.80, tick)                  # 20% below the market: will not fill
